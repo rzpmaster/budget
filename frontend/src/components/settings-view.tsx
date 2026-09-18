@@ -35,7 +35,6 @@ export function SettingsView({ language, theme, onLanguageChange, onThemeChange 
   const themeOptions = [{id:"light" as Theme,mark:"☀"},{id:"dark" as Theme,mark:"◐"},{id:"system" as Theme,mark:"◒"}];
 
   return <main className="main settings-page">
-    <header className="topbar"><div><p className="eyebrow">SETTINGS</p><h1>{t("settings.title")}</h1></div></header>
     {error && <p className="settings-error" role="alert">{error}</p>}
     <section className="settings-preferences">
       <div className="settings-section-heading"><div><p className="eyebrow">APPEARANCE & LANGUAGE</p><h2>{t("settings.appearance")}</h2></div><small>{t("settings.local")}</small></div>

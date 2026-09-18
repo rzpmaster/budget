@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import type { ApiPlan, ApiPlanItem } from "@/lib/api";
+import { planColor } from "./plan-colors";
 
 const money = new Intl.NumberFormat("zh-CN", {
   style: "currency",
@@ -13,8 +14,6 @@ const compactMoney = new Intl.NumberFormat("zh-CN", {
   notation: "compact",
   maximumFractionDigits: 1,
 });
-
-const palette = ["#d65a3a", "#395f6b", "#d5a33f", "#75826a", "#835f46", "#6f7692", "#a56b7a", "#4f806d"];
 
 interface GroupSchedule {
   id: string;
@@ -61,7 +60,7 @@ function scheduleFor(root: ApiPlanItem, items: ApiPlanItem[], index: number): Gr
   return {
     id: root.id,
     name: root.name,
-    color: palette[index % palette.length],
+    color: planColor(index),
     months,
     total: scheduledTotal,
     budgetTotal,
@@ -94,7 +93,7 @@ export function PlanCharts({ plan, roots, onCreateAtMonth, onEditAtMonth, onEdit
       return positiveAllocations.map((allocation) => ({
         itemId: item.id,
         name: children.length ? `${root.name} / ${item.name}` : root.name,
-        color: palette[rootIndex % palette.length],
+        color: planColor(rootIndex),
         month: allocation.month,
         amount: Number(allocation.amount),
         isRecurring,
@@ -105,7 +104,7 @@ export function PlanCharts({ plan, roots, onCreateAtMonth, onEditAtMonth, onEdit
   }), [plan.items, roots]);
   const unallocatedEntries = useMemo<UnallocatedEntry[]>(() => roots.flatMap((root, rootIndex) => {
     const children = plan.items.filter((item) => item.parent_id === root.id);
-    const color = palette[rootIndex % palette.length];
+    const color = planColor(rootIndex);
     const sources = children.length ? children : [root];
     const monthEntries = sources.map((item) => ({
       itemId: item.id,

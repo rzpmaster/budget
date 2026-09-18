@@ -6,6 +6,9 @@
 .plan-group { border-top: 1px solid var(--line); padding-top: 8px; }
 .plan-group h3 { font-size: 13px; margin: 8px 0; }
 .plan-row { display: grid; grid-template-columns: minmax(180px, 1.5fr) 1fr 1.2fr 210px; gap: 12px; align-items: center; padding: 10px 6px; font-size: 11px; }
+.plan-item-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.plan-color-mark { display: inline-block; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb,currentColor 7%,transparent); }
+.plan-color-mark.child-mark { width: 6px; height: 6px; opacity: .8; }
 .plan-row button { border: 1px solid var(--line); background: transparent; color: var(--control-secondary-fg); padding: 7px 9px; cursor: pointer; transition: background .16s ease,color .16s ease,border-color .16s ease; }
 .plan-row button:hover { background: var(--control-secondary-bg); border-color: color-mix(in srgb,var(--ink) 45%,var(--line)); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }

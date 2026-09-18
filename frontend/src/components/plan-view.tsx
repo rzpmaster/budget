@@ -5,13 +5,12 @@ import { api, type ApiPlan } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
 import { icons } from "./icons";
 import { PlanCharts } from "./plan-charts";
+import { planColor } from "./plan-colors";
 
 const money = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 0 });
 
-export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
-  const now = new Date();
+export function PlanView({ year, onNavigate }: { year: number; onNavigate: (id: string) => void }) {
   const [plans, setPlans] = useState<ApiPlan[]>([]);
-  const [year, setYear] = useState(now.getFullYear());
   const [open, setOpen] = useState<"plan" | "item" | "child" | "edit" | "months" | "">("");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
@@ -135,7 +134,7 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
   }
 
   return <main className="main inner-view">
-    <header className="topbar"><div><p className="eyebrow">ANNUAL PLAN</p><h1>{year}，把钱安排给重要的事。</h1></div><div className="top-actions"><input aria-label="Plan 年份" type="number" min="2000" max="2200" value={year} onChange={e=>setYear(Number(e.target.value))}/>{!plan&&<button className="primary-button" onClick={()=>setOpen("plan")}><icons.plus size={17}/>创建年度 Plan</button>}</div></header>
+    {!plan&&<header className="topbar page-actions"><div className="top-actions"><button className="primary-button" onClick={()=>setOpen("plan")}><icons.plus size={17}/>创建年度计划</button></div></header>}
     {error&&<section className="notice"><div className="notice-mark">!</div><strong>{error}</strong></section>}
     {!plan?<section className="section-block"><h2>这一年还没有 Plan</h2><p className="muted">先创建年度 Plan，再设置项目总额；月份安排可以稍后再填，也可以完全不填。</p></section>:<>
       <section className="summary-strip"><div><small>项目总额</small><strong>{money.format(roots.reduce((sum,item)=>sum+effectiveTotal(item),0))}</strong></div><div><small>一级项目</small><strong>{roots.length} 项</strong></div><div><small>未分配月份</small><strong>{money.format(leaves.reduce((sum,item)=>sum+Number(item.total_amount)-item.allocations.reduce((a,v)=>a+Number(v.amount),0),0))}</strong></div></section>
@@ -143,20 +142,20 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
       <section className="section-block"><div className="section-title"><div><p className="eyebrow">PROJECT TOTALS</p><h2>计划项与项目总额</h2></div><div className="table-head-actions"><button className="execution-link" onClick={()=>onNavigate("execution")}>查看执行看板 →</button><button className="primary-button" onClick={addItem}><icons.plus size={16}/>新增计划项</button></div></div>
         <div className="plan-table">
           <div className="plan-row plan-head"><b>计划项</b><b>项目总额</b><b>拆分/月份</b><b>操作</b></div>
-          {roots.map(root=>{
+          {roots.map((root,rootIndex)=>{
             const children=plan.items.filter(item=>item.parent_id===root.id).sort((a,b)=>a.sort_order-b.sort_order);
             const childTotal=children.reduce((s,i)=>s+Number(i.total_amount),0);
             const derived=Number(root.total_amount)===0;
             const groupTarget=`group:${root.id}`;
             return <div key={root.id} className="plan-group">
               <div className={`plan-row plan-parent-row ${dropTarget===groupTarget?"is-drop-target":""}`} onDragOver={event=>{if(draggedChild){event.preventDefault();event.dataTransfer.dropEffect="move";setDropTarget(groupTarget);}}} onDragLeave={()=>setDropTarget(value=>value===groupTarget?"":value)} onDrop={event=>{event.preventDefault();void reorderChild(root.id,null);}}>
-                <b>{root.name}</b>
+                <b className="plan-item-name"><i className="plan-color-mark" style={{background:planColor(rootIndex)}}/>{root.name}</b>
                 <b>{money.format(effectiveTotal(root))}{derived&&children.length>0?<small> · 子项汇总</small>:""}</b>
                 <span>{children.length?(derived?`由 ${children.length} 个子项汇总`:`子项 ${money.format(childTotal)} · 待分配 ${money.format(Number(root.total_amount)-childTotal)}`):derived?"总额待子项汇总":"尚未拆分子项"}</span>
                 <span className="row-actions"><button onClick={()=>editItem(root.id)}>修改</button><button onClick={()=>addChild(root.id)}>新增子项</button>{children.length===0&&<button onClick={()=>editMonths(root.id)}>安排月份</button>}<button className="danger-action" onClick={()=>removeItem(root.id)}>删除</button></span>
               </div>
               {children.map(item=><div className={`plan-row child-row ${draggedChild?.id===item.id?"is-dragging":""} ${dropTarget===item.id?"is-drop-target":""}`} key={item.id} onDragOver={event=>{if(draggedChild){event.preventDefault();event.dataTransfer.dropEffect="move";setDropTarget(item.id);}}} onDragLeave={()=>setDropTarget(value=>value===item.id?"":value)} onDrop={event=>{event.preventDefault();void reorderChild(root.id,item.id);}}>
-                <span className="child-name"><span className="drag-handle" draggable aria-label={`拖动排序：${item.name}`} title="拖动调整子项顺序" onDragStart={event=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("text/plain",item.id);setDraggedChild({id:item.id,parentId:root.id});}} onDragEnd={()=>{setDraggedChild(null);setDropTarget("");}}><icons.grip size={14}/></span><span>↳ {item.name}</span></span>
+                <span className="child-name"><span className="drag-handle" draggable aria-label={`拖动排序：${item.name}`} title="拖动调整子项顺序" onDragStart={event=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("text/plain",item.id);setDraggedChild({id:item.id,parentId:root.id});}} onDragEnd={()=>{setDraggedChild(null);setDropTarget("");}}><icons.grip size={14}/></span><i className="plan-color-mark child-mark" style={{background:planColor(rootIndex)}}/><span>↳ {item.name}</span></span>
                 <b>{money.format(Number(item.total_amount))}</b>
                 <span>{item.allocations.length?`${item.allocations.length} 个月 / ${money.format(item.allocations.reduce((s,v)=>s+Number(v.amount),0))}`:"未设置月份"}</span>
                 <span className="row-actions"><button onClick={()=>editItem(item.id)}>修改</button><button onClick={()=>editMonths(item.id)}>安排月份</button><button className="danger-action" onClick={()=>removeItem(item.id)}>删除</button></span>

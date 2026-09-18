@@ -6,6 +6,11 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { icons } from "./icons";
 import { api, type ApiCategory, type ApiTransaction, type ApiOverview, type ApiPlanItem } from "@/lib/api";
 import type { BudgetItem } from "@/lib/types";
+import { useI18n } from "@/i18n";
+import "./consumption.css";
+import { LedgerDatePicker, LedgerInput, LedgerSelect, MoneyInput } from "./form-controls";
+import "./transaction-form.css";
+import "./annual-ledger.css";
 
 const currency = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -51,7 +56,8 @@ export function BudgetView({ onNavigate }: { onNavigate: (id: string) => void })
   );
 }
 
-export function ConsumptionView() {
+export function ConsumptionView({year}:{year:number}) {
+  const {t}=useI18n();
   const [transactions, setTransactions] = useState<ApiTransaction[]>([]);
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [open, setOpen] = useState(false);
@@ -67,6 +73,7 @@ export function ConsumptionView() {
   const [date, setDate] = useState(new Date().toLocaleDateString('sv-SE'));
   const [deleteTarget, setDeleteTarget] = useState<ApiTransaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
 
   useEffect(() => {
     Promise.all([api.transactions(), api.categories(), api.plans()])
@@ -85,14 +92,28 @@ export function ConsumptionView() {
   }
 
   function edit(item: ApiTransaction) {setEditing(item);setMerchant(item.merchant_name);setAmount(item.amount);setCategoryId(item.category_id);setPlanItemId(item.plan_item_id??"");setDate(item.transaction_at);setOpen(true);}
+  function createEntry() {
+    const today = new Date().toLocaleDateString("sv-SE");
+    setEditing(null);
+    setMerchant("");
+    setAmount("");
+    setPlanItemId("");
+    setDate(today.startsWith(String(year)) ? today : `${year}-01-01`);
+    setOpen(true);
+  }
   function remove(item: ApiTransaction) {setDeleteTarget(item);}
   async function confirmRemove() {if(!deleteTarget)return;setDeleting(true);try{await api.deleteTransaction(deleteTarget.id,deleteTarget.version);setTransactions(items=>items.filter(row=>row.id!==deleteTarget.id));setDeleteTarget(null);}catch(e){setError(e instanceof Error?e.message:'删除失败');setDeleteTarget(null);}finally{setDeleting(false);}}
 
-  return <main className="main inner-view"><header className="topbar"><div><p className="eyebrow">CONSUMPTION</p><h1>每一笔，都有来处与去处。</h1></div><button className="primary-button" type="button" onClick={() => setOpen(true)}><icons.plus size={17}/>记一笔</button></header>
+  const annualTransactions=transactions.filter(item=>item.transaction_at.startsWith(String(year)));
+  const visibleTransactions=annualTransactions.filter(item=>`${item.merchant_name} ${item.category.name}`.includes(query)).sort((a,b)=>b.transaction_at.localeCompare(a.transaction_at));
+  const annualNet=annualTransactions.filter(item=>item.status==='confirmed'&&item.currency==='CNY'&&['expense','refund','fee','interest'].includes(item.transaction_type)).reduce((sum,item)=>sum+Math.round(Number(item.amount)*100)*(item.transaction_type==='refund'?-1:1),0)/100;
+  const groupedTransactions=Object.entries(visibleTransactions.reduce<Record<string,ApiTransaction[]>>((groups,item)=>{const key=item.transaction_at.slice(0,7);(groups[key]??=[]).push(item);return groups;},{})).sort(([a],[b])=>b.localeCompare(a));
+  return <main className="main inner-view">
     {error && <section className="notice"><div className="notice-mark">!</div><div><strong>{error}</strong></div><button onClick={() => setError("")} type="button">关闭</button></section>}
-    <section className="summary-strip"><div><small>本月已确认净消费</small><strong>{currency.format(transactions.filter(item => item.status === 'confirmed' && item.currency === 'CNY' && item.transaction_at.startsWith(new Date().toLocaleDateString('sv-SE').slice(0,7)) && ['expense','refund','fee','interest'].includes(item.transaction_type)).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100) * (item.transaction_type === 'refund' ? -1 : 1), 0) / 100)}</strong></div><div><small>待确认账单</small><strong>{transactions.filter((item) => item.status === "pending").length} 笔</strong></div><div><small>未分类</small><strong>{transactions.filter((item) => item.category.name === "未分类").length} 笔</strong></div></section>
-    <section className="section-block"><div className="section-title"><h2>消费明细</h2><input aria-label="搜索消费" placeholder="搜索商户或分类" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="ledger">{transactions.filter(item=>`${item.merchant_name} ${item.category.name}`.includes(query)).map((item) => <div className="ledger-row" key={item.id}><span className="transaction-icon" style={{background:`${item.category.color}1a`,color:item.category.color}}>{item.merchant_name[0]}</span><div><b>{item.merchant_name}</b><small>{item.transaction_at} · {item.category.name}</small><button type="button" onClick={()=>edit(item)}>编辑</button> <button type="button" onClick={()=>remove(item)}>删除</button></div><span className="ledger-category">{item.category.name}</span><b>{currency.format(Number(item.amount))}</b></div>)}</div></section>
-    {open && <div className="modal-backdrop"><form className="modal" role="dialog" aria-modal="true" aria-label="消费表单" onSubmit={save}><h2>{editing?'编辑消费':'记一笔消费'}</h2><label>商户或说明<input required value={merchant} onChange={(e) => setMerchant(e.target.value)}/></label><label>日期<input required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>金额<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)}/></label><label>稳定分类<select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Plan 计划项（可选）<select value={planItemId} onChange={e=>setPlanItemId(e.target.value)}><option value="">未纳入 Plan</option>{planItems.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{error&&<p role="alert">{error}</p>}<div className="modal-actions"><button disabled={saving} type="button" onClick={() => {setOpen(false);setEditing(null);setMerchant('');setAmount('');setPlanItemId('');}}>取消</button><button disabled={saving} className="primary-button" type="submit">{saving?'保存中…':'保存消费'}</button></div></form></div>}
+    <section className="summary-strip"><div><small>{t("year.confirmedSpending")}</small><strong>{currency.format(annualNet)}</strong></div><div><small>{t("consumption.pending")}</small><strong>{annualTransactions.filter(item=>item.status==="pending").length} {t("common.entry")}</strong></div><div><small>{t("consumption.uncategorized")}</small><strong>{annualTransactions.filter(item=>item.category.name==="未分类").length} {t("common.entry")}</strong></div></section>
+    <section className="section-block"><div className="section-title consumption-title"><div><p className="eyebrow">{year} · JAN—DEC</p><h2>{t("consumption.details")}</h2></div><div className="consumption-actions"><input aria-label={t("consumption.search")} placeholder={t("consumption.search")} value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" onClick={()=>setBatchOpen(true)}>{t("consumption.batch")}</button><button className="primary-button" type="button" onClick={createEntry}><icons.plus size={17}/>{t("consumption.add")}</button></div></div><div className="ledger annual-ledger">{groupedTransactions.map(([month,items])=><section className="ledger-month" key={month}><header><strong>{Number(month.slice(5))} 月</strong><span>{items.length} {t("common.entry")}</span></header>{Object.entries(items.reduce<Record<string,ApiTransaction[]>>((days,item)=>{(days[item.transaction_at]??=[]).push(item);return days;},{})).sort(([a],[b])=>b.localeCompare(a)).map(([day,dayItems])=><div className="ledger-day" key={day}><time>{Number(day.slice(8))}<small>{month.slice(5)}月</small></time><div>{dayItems.map(item=><div className="ledger-row" key={item.id}><span className="transaction-icon" style={{background:`${item.category.color}1a`,color:item.category.color}}>{item.merchant_name[0]}</span><div><b>{item.merchant_name}</b><small>{item.category.name}</small><button type="button" onClick={()=>edit(item)}>{t("consumption.edit")}</button> <button type="button" onClick={()=>remove(item)}>{t("consumption.remove")}</button></div><span className="ledger-category">{item.category.name}</span><b>{currency.format(Number(item.amount))}</b></div>)}</div></div>)}</section>)}{visibleTransactions.length===0&&<div className="ledger-empty">{t("consumption.empty")}</div>}</div></section>
+    {batchOpen&&<div className="modal-backdrop"><section className="modal batch-import-modal" role="dialog" aria-modal="true" aria-label={t("consumption.emailTitle")}><div className="mail-status"><span>✉</span><div><small>{t("consumption.notConnected")}</small><h2>{t("consumption.emailTitle")}</h2></div></div><p>{t("consumption.emailIntro")}</p><ol className="import-pipeline"><li><b>01</b><span>{t("consumption.pipelineMail")}</span></li><li><b>02</b><span>{t("consumption.pipelineParse")}</span></li><li><b>03</b><span>{t("consumption.pipelineReview")}</span></li><li><b>04</b><span>{t("consumption.pipelineImport")}</span></li></ol><p className="mail-privacy">{t("consumption.privacy")}</p><div className="modal-actions"><button type="button" onClick={()=>setBatchOpen(false)}>{t("common.close")}</button><button className="primary-button" type="button" disabled title={t("consumption.preparing")}>{t("consumption.connect")}</button></div><small className="integration-note">{t("consumption.preparing")}</small></section></div>}
+    {open && <div className="modal-backdrop"><form className="modal transaction-modal" role="dialog" aria-modal="true" aria-label="消费表单" onSubmit={save}><p className="eyebrow">MANUAL ENTRY</p><h2>{editing?'编辑消费':'记一笔消费'}</h2><LedgerInput label="商户或说明" required value={merchant} onChange={setMerchant} placeholder="例如：山野小馆"/><div className="transaction-form-grid"><LedgerDatePicker label="日期" value={date} onChange={setDate}/><MoneyInput label="金额" value={amount} onChange={setAmount}/></div><LedgerSelect label="消费分类" value={categoryId} onChange={setCategoryId} placeholder="选择分类" options={categories.map(item=>({value:item.id,label:item.name,color:item.color}))}/><LedgerSelect label="计划项（可选）" value={planItemId} onChange={setPlanItemId} placeholder="未纳入计划" options={[{value:"",label:"未纳入计划",hint:"稍后仍可归入"},...planItems.map(item=>({value:item.id,label:item.name}))]}/>{error&&<p role="alert">{error}</p>}<div className="modal-actions"><button disabled={saving} type="button" onClick={() => {setOpen(false);setEditing(null);setMerchant('');setAmount('');setPlanItemId('');}}>取消</button><button disabled={saving} className="primary-button" type="submit">{saving?'保存中…':'保存消费'}</button></div></form></div>}
     <ConfirmDialog open={Boolean(deleteTarget)} eyebrow="移至已删除记录" title={`删除“${deleteTarget?.merchant_name??"这笔消费"}”？`} description="删除后它将不再参与 Plan 核算，但审计记录会保留，管理员之后仍可恢复。" confirmLabel="确认移除" busy={deleting} onCancel={()=>setDeleteTarget(null)} onConfirm={confirmRemove}/>
   </main>;
 }
