@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { BudgetCard } from "./budget-card";
+import { ConfirmDialog } from "./confirm-dialog";
 import { icons } from "./icons";
-import { api, type ApiCategory, type ApiTransaction, type ApiOverview } from "@/lib/api";
+import { api, type ApiCategory, type ApiTransaction, type ApiOverview, type ApiPlanItem } from "@/lib/api";
 import type { BudgetItem } from "@/lib/types";
 
 const currency = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -57,15 +58,19 @@ export function ConsumptionView() {
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [planItems, setPlanItems] = useState<ApiPlanItem[]>([]);
+  const [planItemId, setPlanItemId] = useState("");
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<ApiTransaction | null>(null);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
   const [date, setDate] = useState(new Date().toLocaleDateString('sv-SE'));
+  const [deleteTarget, setDeleteTarget] = useState<ApiTransaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.transactions(), api.categories()])
-      .then(([items, values]) => { setTransactions(items); setCategories(values); setCategoryId(values.find((item) => item.name === "未分类")?.id ?? values[0]?.id ?? ""); })
+    Promise.all([api.transactions(), api.categories(), api.plans()])
+      .then(([items, values, plans]) => { setTransactions(items); setCategories(values); setPlanItems(plans.flatMap(plan=>plan.items).filter(item=>!plans.flatMap(plan=>plan.items).some(child=>child.parent_id===item.id))); setCategoryId(values.find((item) => item.name === "未分类")?.id ?? values[0]?.id ?? ""); })
       .catch(() => setError("暂时无法连接后端，请稍后刷新。"));
   }, []);
 
@@ -74,18 +79,20 @@ export function ConsumptionView() {
     if (!merchant.trim() || Number(amount) <= 0 || !categoryId) return;
     setSaving(true);
     try {
-      const item = editing ? await api.updateTransaction({...editing,merchant_name:merchant.trim(),amount,category_id:categoryId,transaction_at:date}) : await api.createTransaction({ merchant_name: merchant.trim(), amount, category_id: categoryId, transaction_at: date });
+      const item = editing ? await api.updateTransaction({...editing,merchant_name:merchant.trim(),amount,category_id:categoryId,plan_item_id:planItemId||null,transaction_at:date}) : await api.createTransaction({ merchant_name: merchant.trim(), amount, category_id: categoryId, plan_item_id:planItemId||null, transaction_at: date });
       setTransactions((items) => [item, ...items.filter(row=>row.id!==item.id)]); setMerchant(""); setAmount(""); setEditing(null); setOpen(false); setError("");
     } catch(e) { setError(e instanceof Error ? e.message : '保存失败'); }finally{setSaving(false);}
   }
 
-  function edit(item: ApiTransaction) {setEditing(item);setMerchant(item.merchant_name);setAmount(item.amount);setCategoryId(item.category_id);setDate(item.transaction_at);setOpen(true);}
-  async function remove(item: ApiTransaction) {if(!window.confirm(`将“${item.merchant_name}”移至已删除记录？`))return;try{await api.deleteTransaction(item.id,item.version);setTransactions(items=>items.filter(row=>row.id!==item.id));}catch(e){setError(e instanceof Error?e.message:'删除失败');}}
+  function edit(item: ApiTransaction) {setEditing(item);setMerchant(item.merchant_name);setAmount(item.amount);setCategoryId(item.category_id);setPlanItemId(item.plan_item_id??"");setDate(item.transaction_at);setOpen(true);}
+  function remove(item: ApiTransaction) {setDeleteTarget(item);}
+  async function confirmRemove() {if(!deleteTarget)return;setDeleting(true);try{await api.deleteTransaction(deleteTarget.id,deleteTarget.version);setTransactions(items=>items.filter(row=>row.id!==deleteTarget.id));setDeleteTarget(null);}catch(e){setError(e instanceof Error?e.message:'删除失败');setDeleteTarget(null);}finally{setDeleting(false);}}
 
   return <main className="main inner-view"><header className="topbar"><div><p className="eyebrow">CONSUMPTION</p><h1>每一笔，都有来处与去处。</h1></div><button className="primary-button" type="button" onClick={() => setOpen(true)}><icons.plus size={17}/>记一笔</button></header>
     {error && <section className="notice"><div className="notice-mark">!</div><div><strong>{error}</strong></div><button onClick={() => setError("")} type="button">关闭</button></section>}
     <section className="summary-strip"><div><small>本月已确认净消费</small><strong>{currency.format(transactions.filter(item => item.status === 'confirmed' && item.currency === 'CNY' && item.transaction_at.startsWith(new Date().toLocaleDateString('sv-SE').slice(0,7)) && ['expense','refund','fee','interest'].includes(item.transaction_type)).reduce((sum, item) => sum + Math.round(Number(item.amount) * 100) * (item.transaction_type === 'refund' ? -1 : 1), 0) / 100)}</strong></div><div><small>待确认账单</small><strong>{transactions.filter((item) => item.status === "pending").length} 笔</strong></div><div><small>未分类</small><strong>{transactions.filter((item) => item.category.name === "未分类").length} 笔</strong></div></section>
     <section className="section-block"><div className="section-title"><h2>消费明细</h2><input aria-label="搜索消费" placeholder="搜索商户或分类" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="ledger">{transactions.filter(item=>`${item.merchant_name} ${item.category.name}`.includes(query)).map((item) => <div className="ledger-row" key={item.id}><span className="transaction-icon" style={{background:`${item.category.color}1a`,color:item.category.color}}>{item.merchant_name[0]}</span><div><b>{item.merchant_name}</b><small>{item.transaction_at} · {item.category.name}</small><button type="button" onClick={()=>edit(item)}>编辑</button> <button type="button" onClick={()=>remove(item)}>删除</button></div><span className="ledger-category">{item.category.name}</span><b>{currency.format(Number(item.amount))}</b></div>)}</div></section>
-    {open && <div className="modal-backdrop"><form className="modal" role="dialog" aria-modal="true" aria-label="消费表单" onSubmit={save}><h2>{editing?'编辑消费':'记一笔消费'}</h2><label>商户或说明<input required value={merchant} onChange={(e) => setMerchant(e.target.value)}/></label><label>日期<input required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>金额<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)}/></label><label>消费分类<select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>{error&&<p role="alert">{error}</p>}<div className="modal-actions"><button disabled={saving} type="button" onClick={() => {setOpen(false);setEditing(null);setMerchant('');setAmount('');}}>取消</button><button disabled={saving} className="primary-button" type="submit">{saving?'保存中…':'保存消费'}</button></div></form></div>}
+    {open && <div className="modal-backdrop"><form className="modal" role="dialog" aria-modal="true" aria-label="消费表单" onSubmit={save}><h2>{editing?'编辑消费':'记一笔消费'}</h2><label>商户或说明<input required value={merchant} onChange={(e) => setMerchant(e.target.value)}/></label><label>日期<input required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>金额<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)}/></label><label>稳定分类<select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>{categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Plan 计划项（可选）<select value={planItemId} onChange={e=>setPlanItemId(e.target.value)}><option value="">未纳入 Plan</option>{planItems.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{error&&<p role="alert">{error}</p>}<div className="modal-actions"><button disabled={saving} type="button" onClick={() => {setOpen(false);setEditing(null);setMerchant('');setAmount('');setPlanItemId('');}}>取消</button><button disabled={saving} className="primary-button" type="submit">{saving?'保存中…':'保存消费'}</button></div></form></div>}
+    <ConfirmDialog open={Boolean(deleteTarget)} eyebrow="移至已删除记录" title={`删除“${deleteTarget?.merchant_name??"这笔消费"}”？`} description="删除后它将不再参与 Plan 核算，但审计记录会保留，管理员之后仍可恢复。" confirmLabel="确认移除" busy={deleting} onCancel={()=>setDeleteTarget(null)} onConfirm={confirmRemove}/>
   </main>;
 }

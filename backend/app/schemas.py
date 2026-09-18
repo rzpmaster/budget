@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models import ProjectStatus, TransactionStatus, TransactionType
+from app.models import PlanStatus, ProjectStatus, TransactionStatus, TransactionType
 
 
 class CategoryCreate(BaseModel):
@@ -27,6 +27,7 @@ class TransactionCreate(BaseModel):
     transaction_type: TransactionType = TransactionType.expense
     category_id: str
     budget_project_id: str | None = None
+    plan_item_id: str | None = None
     expense_owner_type: str = "organization"
 
 
@@ -98,3 +99,89 @@ class ExecutionOverview(BaseModel):
     pending_count: int
     monthly_budgets: list[ExecutionItem]
     projects: list[ExecutionItem]
+
+
+class AnnualPlanCreate(BaseModel):
+    year: int = Field(ge=2000, le=2200)
+    name: str = Field(min_length=1, max_length=120)
+    currency: str = "CNY"
+    description: str = ""
+    status: PlanStatus = PlanStatus.draft
+
+
+class PlanItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    total_amount: Decimal = Field(ge=0)
+    parent_id: str | None = None
+    category_id: str | None = None
+    color: str = "#395f6b"
+    icon: str = "circle"
+    description: str = ""
+    sort_order: int = 0
+
+
+class PlanItemUpdate(PlanItemCreate):
+    version: int = Field(ge=1)
+
+
+class PlanItemReorderGroup(BaseModel):
+    parent_id: str
+    item_ids: list[str] = []
+
+
+class PlanItemReorder(BaseModel):
+    groups: list[PlanItemReorderGroup] = Field(min_length=1, max_length=2)
+
+
+class AllocationInput(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    month: int = Field(ge=1, le=12)
+    amount: Decimal = Field(ge=0)
+
+
+class PlanItemCreateRequest(PlanItemCreate):
+    allocations: list[AllocationInput] = []
+
+
+class PlanItemRead(PlanItemCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    status: str
+    version: int
+    allocations: list[AllocationInput] = []
+
+
+class AnnualPlanRead(AnnualPlanCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    version: int
+    items: list[PlanItemRead] = []
+
+
+class PlanItemExecution(BaseModel):
+    id: str
+    parent_id: str | None
+    name: str
+    total_amount: Decimal
+    actual: Decimal
+    variance: Decimal
+    usage_percent: Decimal | None
+    status: str
+    monthly_planned: Decimal | None
+    monthly_actual: Decimal
+    monthly_hint: str
+    color: str
+
+
+class AnnualPlanOverview(BaseModel):
+    plan_id: str
+    year: int
+    name: str
+    status: str
+    month: int
+    total_planned: Decimal
+    total_actual: Decimal
+    variance: Decimal
+    pending_count: int
+    unassigned_count: int
+    items: list[PlanItemExecution]
