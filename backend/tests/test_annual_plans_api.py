@@ -113,6 +113,30 @@ def test_plan_item_can_be_edited_with_version_and_allocation_guard(context):
     }).status_code == 422
 
 
+def test_plan_item_can_update_total_and_monthly_allocations_together(context):
+    client, _ = context
+    plan = client.post("/api/v1/plans", json={"year": 2034, "name": "2034 Plan"}).json()
+    item = client.post(f"/api/v1/plans/{plan['id']}/items", json={
+        "name": "生活费",
+        "total_amount": "36000",
+        "allocations": [{"month": month, "amount": "3000"} for month in range(1, 13)],
+    }).json()
+
+    changed = client.put(f"/api/v1/plan-items/{item['id']}", json={
+        "name": "生活费", "total_amount": "24000", "parent_id": None,
+        "category_id": None, "color": item["color"], "icon": item["icon"],
+        "description": item["description"], "sort_order": item["sort_order"],
+        "version": item["version"],
+        "allocations": [{"month": month, "amount": "2000"} for month in range(1, 13)],
+    })
+
+    assert changed.status_code == 200
+    assert Decimal(changed.json()["total_amount"]) == Decimal(24000)
+    assert changed.json()["allocations"] == [
+        {"month": month, "amount": "2000.0000"} for month in range(1, 13)
+    ]
+
+
 def test_plan_children_can_be_reordered_and_order_persists(context):
     client, _ = context
     plan = client.post("/api/v1/plans", json={"year": 2033, "name": "2033 Plan"}).json()

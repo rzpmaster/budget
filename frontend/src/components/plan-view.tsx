@@ -19,6 +19,7 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
   const [selectedItem, setSelectedItem] = useState("");
   const [months, setMonths] = useState<Record<number, string>>({});
   const [budgetMode, setBudgetMode] = useState<"total" | "monthly">("total");
+  const [initialBudgetMode, setInitialBudgetMode] = useState<"total" | "monthly">("total");
   const [presetMonth, setPresetMonth] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState("");
@@ -80,7 +81,7 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
       if (open === "plan") await api.createPlan(year, name || `${year} 年家庭 Plan`);
       if (open === "item" && plan) await api.createPlanItem(plan.id, { name, total_amount: annualAmount, parent_id: null, allocations: presetMonth ? [{ month: presetMonth, amount: annualAmount }] : monthlyAllocations() });
       if (open === "child" && plan && parentId) await api.createPlanItem(plan.id, { name, total_amount: annualAmount, parent_id: parentId, allocations: monthlyAllocations() });
-      if (open === "edit" && plan && selectedItem) { const current=plan.items.find(item=>item.id===selectedItem); if(current) await api.updatePlanItem(current.id,{name,total_amount:amount||"0",parent_id:parentId||null,category_id:current.category_id,color:current.color,icon:current.icon,description:current.description,sort_order:current.sort_order,version:current.version}); }
+      if (open === "edit" && plan && selectedItem) { const current=plan.items.find(item=>item.id===selectedItem); if(current) await api.updatePlanItem(current.id,{name,total_amount:annualAmount,parent_id:parentId||null,category_id:current.category_id,color:current.color,icon:current.icon,description:current.description,sort_order:current.sort_order,version:current.version,...(budgetMode==="monthly"?{allocations:monthlyAllocations()}:initialBudgetMode==="monthly"?{allocations:[]}: {})}); }
       if (open === "months" && selectedItem) await api.setAllocations(selectedItem, allocationList());
       setOpen(""); setName(""); setAmount(""); setParentId(""); setMonths({}); setBudgetMode("total"); setPresetMonth(null); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "保存失败"); }
@@ -98,7 +99,7 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
   function allocateAllToMonth(month: number) {
     setMonths({ [month]: Number(amount || 0).toFixed(2) });
   }
-  function editItem(id:string) { const item=plan?.items.find(value=>value.id===id); if(!item)return; setSelectedItem(id); setName(item.name); setAmount(!item.parent_id&&Number(item.total_amount)===0?"":item.total_amount); setParentId(item.parent_id??""); setPresetMonth(null); setOpen("edit"); }
+  function editItem(id:string) { const item=plan?.items.find(value=>value.id===id); if(!item)return; const recurring=item.allocations.length===12&&item.allocations.every(value=>Number(value.amount)===Number(item.allocations[0]?.amount))&&item.allocations.reduce((sum,value)=>sum+Number(value.amount),0)===Number(item.total_amount); const mode=recurring?"monthly":"total"; setSelectedItem(id); setName(item.name); setAmount(recurring?item.allocations[0].amount:!item.parent_id&&Number(item.total_amount)===0?"":item.total_amount); setParentId(item.parent_id??""); setBudgetMode(mode); setInitialBudgetMode(mode); setPresetMonth(null); setOpen("edit"); }
   function addChild(id:string) { setSelectedItem(""); setParentId(id); setName(""); setAmount(""); setBudgetMode("total"); setPresetMonth(null); setOpen("child"); }
   function addItem() { setName(""); setAmount(""); setParentId(""); setBudgetMode("total"); setPresetMonth(null); setOpen("item"); }
   function addItemAtMonth(month: number) { setName(""); setAmount(""); setParentId(""); setBudgetMode("total"); setPresetMonth(month); setOpen("item"); }
@@ -167,16 +168,16 @@ export function PlanView({ onNavigate }: { onNavigate: (id: string) => void }) {
     {open&&<div className="modal-backdrop"><form className={`modal ${open==="months"?"plan-modal-wide":""}`} onSubmit={save}>
       <h2>{open==="plan"?"创建年度 Plan":open==="item"?(presetMonth?`为 ${presetMonth} 月新增计划项`:"新增一级项目"):open==="child"?`在“${plan?.items.find(item=>item.id===parentId)?.name??"项目"}”下新增子项`:open==="edit"?"修改计划项":presetMonth?`安排月份 · 从 ${presetMonth} 月进入`:"安排月份（可选）"}</h2>
       {open!=="months"&&<label>名称<input required value={name} onChange={e=>setName(e.target.value)}/></label>}
-      {(open==="item"||open==="child")&&!presetMonth&&<div className="budget-mode" role="group" aria-label="预算金额类型">
+      {(open==="item"||open==="child"||open==="edit")&&!presetMonth&&<div className="budget-mode" role="group" aria-label="预算金额类型">
         <button type="button" className={budgetMode==="total"?"active":""} onClick={()=>setBudgetMode("total")}>年度总额</button>
         <button type="button" className={budgetMode==="monthly"?"active":""} onClick={()=>setBudgetMode("monthly")}>每月金额</button>
       </div>}
       {(open==="item"||open==="child"||open==="edit")&&<label>
-        {open==="edit"?"项目总额":budgetMode==="monthly"?"每月预算":"年度预算总额"}
+        {budgetMode==="monthly"?"每月预算":"年度预算总额"}
         <input required={open==="child"||Boolean(parentId)||budgetMode==="monthly"||Boolean(presetMonth)} type="number" min="0" step="0.01" placeholder={presetMonth?`将全部安排到 ${presetMonth} 月`:budgetMode==="monthly"?"例如 2,000":"请输入全年预算"} value={amount} onChange={e=>setAmount(e.target.value)}/>
       </label>}
       {open==="item"&&presetMonth&&<div className="month-context-note"><b>{presetMonth} 月上下文已保留</b><span>保存后，项目预算将全部安排到 {presetMonth} 月。</span></div>}
-      {(open==="item"||open==="child")&&budgetMode==="monthly"&&<div className="annual-preview"><span>年度预算</span><b>{money.format((Number(amount)||0)*12)}</b><small>{amount||"0"} × 12 个月</small></div>}
+      {(open==="item"||open==="child"||open==="edit")&&budgetMode==="monthly"&&<div className="annual-preview"><span>年度预算</span><b>{money.format((Number(amount)||0)*12)}</b><small>{amount||"0"} × 12 个月</small></div>}
       {open==="months"&&<><div className="month-tools"><div><b>按月安排</b><small>项目总额 {money.format(Number(amount||0))}{presetMonth?` · 当前定位 ${presetMonth} 月`:""}</small></div><button type="button" onClick={distributeAcrossAllMonths}>平均分配到所有月</button></div><div className="month-grid">{Array.from({length:12},(_,i)=>i+1).map(month=><label className={presetMonth===month?"context-month":""} key={month}>{month} 月{presetMonth===month&&<small>当前月份</small>}<div className="month-input-row"><input autoFocus={presetMonth===month} type="number" min="0" step="0.01" value={months[month]??""} onChange={e=>setMonths(values=>({...values,[month]:e.target.value}))}/><button type="button" onClick={()=>allocateAllToMonth(month)} aria-label={`全部预算放到 ${month} 月`}>全部</button></div></label>)}</div><div className={`allocation-summary ${allocationOverflow?"allocation-overflow":""}`}><span>月份预算合计</span><b>{money.format(allocationTotal)}</b><small>不能超过项目总额 {money.format(Number(plan?.items.find(item=>item.id===selectedItem)?.total_amount??0))}</small></div></>}
       <div className="modal-actions"><button type="button" onClick={()=>{setOpen("");setBudgetMode("total");setPresetMonth(null);}}>取消</button><button className="primary-button" disabled={allocationOverflow}>保存</button></div>
     </form></div>}

@@ -122,6 +122,7 @@ class PlanItemCreate(BaseModel):
 
 class PlanItemUpdate(PlanItemCreate):
     version: int = Field(ge=1)
+    allocations: list["AllocationInput"] | None = None
 
 
 class PlanItemReorderGroup(BaseModel):

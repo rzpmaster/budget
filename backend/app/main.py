@@ -519,12 +519,27 @@ def update_plan_item(item_id: str, payload: PlanItemUpdate,
         if (Decimal(parent.total_amount) > 0
                 and siblings_total + payload.total_amount > Decimal(parent.total_amount)):
             raise HTTPException(422, "子项预算合计不能超过父项目总额")
-    allocated = sum((Decimal(value.amount) for value in item.allocations), Decimal(0))
+    replacement_allocations = payload.allocations
+    if replacement_allocations is not None:
+        month_numbers = [allocation.month for allocation in replacement_allocations]
+        if len(month_numbers) != len(set(month_numbers)):
+            raise HTTPException(422, "同一个月份不能重复设置预算")
+    allocated = sum(
+        (allocation.amount for allocation in replacement_allocations), Decimal(0)
+    ) if replacement_allocations is not None else sum(
+        (Decimal(value.amount) for value in item.allocations), Decimal(0)
+    )
     if allocated > payload.total_amount:
         raise HTTPException(422, "新项目总额不能小于已安排月份合计")
     before = PlanItemRead.model_validate(item).model_dump_json()
-    for key, value in payload.model_dump(exclude={"version"}).items():
+    for key, value in payload.model_dump(exclude={"version", "allocations"}).items():
         setattr(item, key, value)
+    if replacement_allocations is not None:
+        for allocation in list(item.allocations):
+            db.delete(allocation)
+        db.flush()
+        for allocation in replacement_allocations:
+            db.add(MonthlyAllocation(plan_item_id=item.id, **allocation.model_dump()))
     item.version += 1
     db.add(AuditLog(organization_id=organization_id, entity_id=item.id,
                     action="plan_item.update", before_json=before,

@@ -45,7 +45,7 @@ export const api = {
   plans: () => request<ApiPlan[]>('/plans'),
   createPlan: (year:number, name:string) => request<ApiPlan>('/plans',{method:'POST',body:JSON.stringify({year,name,status:'active'})}),
   createPlanItem: (planId:string, payload:{name:string;total_amount:string;parent_id?:string|null;color?:string;allocations?:ApiAllocation[]}) => request<ApiPlanItem>(`/plans/${planId}/items`,{method:'POST',body:JSON.stringify(payload)}),
-  updatePlanItem: (itemId:string, payload:{name:string;total_amount:string;parent_id:string|null;category_id:string|null;color:string;icon:string;description:string;sort_order:number;version:number}) => request<ApiPlanItem>(`/plan-items/${itemId}`,{method:'PUT',body:JSON.stringify(payload)}),
+  updatePlanItem: (itemId:string, payload:{name:string;total_amount:string;parent_id:string|null;category_id:string|null;color:string;icon:string;description:string;sort_order:number;version:number;allocations?:ApiAllocation[]}) => request<ApiPlanItem>(`/plan-items/${itemId}`,{method:'PUT',body:JSON.stringify(payload)}),
   reorderPlanItems: (planId:string, groups:{parent_id:string;item_ids:string[]}[]) => request<ApiPlanItem[]>(`/plans/${planId}/items/reorder`,{method:'PUT',body:JSON.stringify({groups})}),
   deletePlanItem: (itemId:string, version:number) => request<{status:string}>(`/plan-items/${itemId}?version=${version}`,{method:'DELETE'}),
   setAllocations: (itemId:string, allocations:ApiAllocation[]) => request<ApiPlanItem>(`/plan-items/${itemId}/allocations`,{method:'PUT',body:JSON.stringify(allocations)}),
