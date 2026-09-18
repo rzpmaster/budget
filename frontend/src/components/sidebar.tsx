@@ -1,25 +1,21 @@
 import { icons } from "./icons";
 import { OrganizationMenu } from './organization-menu';
+import { useI18n } from '@/i18n';
 
-const nav = [
-  { id: "budget", zh: ["Plan", "安排这一年"], ja: ["プラン", "一年を組み立てる"], icon: icons.budget },
-  { id: "consumption", zh: ["消费", "钱花去了哪"], ja: ["支出", "お金の行き先"], icon: icons.consumption },
-  { id: "execution", zh: ["看板", "计划与实际"], ja: ["ダッシュボード", "計画と実績"], icon: icons.execution },
-];
+const nav = [{id:"budget",key:"plan",icon:icons.budget},{id:"consumption",key:"consumption",icon:icons.consumption},{id:"execution",key:"dashboard",icon:icons.execution}];
 
-export function Sidebar({ active, onChange, language }: { active: string; onChange: (id: string) => void; language: "zh-CN" | "ja-JP" }) {
-  const japanese = language === "ja-JP";
+export function Sidebar({ active, onChange }: { active: string; onChange: (id: string) => void }) {
+  const {t}=useI18n();
   return (
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark">予</span>
         <div>
-          <strong>予算</strong>
-          <small>{japanese ? "暮らしを、見える形に" : "把日子过得明白"}</small>
+          <strong>{t("brand.name")}</strong><small>{t("brand.tagline")}</small>
         </div>
       </div>
 
-      <nav aria-label={japanese ? "メインナビゲーション" : "主导航"}>
+      <nav aria-label={t("nav.label")}>
         {nav.map((item) => {
           const Icon = item.icon;
           return (
@@ -31,8 +27,7 @@ export function Sidebar({ active, onChange, language }: { active: string; onChan
             >
               <Icon size={19} strokeWidth={1.8} />
               <span>
-                <b>{(japanese ? item.ja : item.zh)[0]}</b>
-                <small>{(japanese ? item.ja : item.zh)[1]}</small>
+                <b>{t(`nav.${item.key}`)}</b><small>{t(`nav.${item.key}Note`)}</small>
               </span>
             </button>
           );
@@ -40,7 +35,7 @@ export function Sidebar({ active, onChange, language }: { active: string; onChan
       </nav>
 
       <div className="sidebar-bottom">
-        <button className="plain-nav" onClick={()=>onChange('settings')} type="button"><icons.settings size={18} />{japanese ? "設定" : "设置"}</button>
+        <button className="plain-nav" onClick={()=>onChange('settings')} type="button"><icons.settings size={18} />{t("common.settings")}</button>
         <OrganizationMenu />
       </div>
     </aside>

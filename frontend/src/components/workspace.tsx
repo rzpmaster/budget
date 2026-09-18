@@ -6,18 +6,17 @@ import { Sidebar } from "./sidebar";
 import { ConsumptionView } from "./workspace-views";
 import { PlanView } from "./plan-view";
 import { SettingsView } from './settings-view';
+import { useI18n } from '@/i18n';
 
 export function Workspace() {
   const [active, setActive] = useState("execution");
-  const [language, setLanguage] = useState<"zh-CN" | "ja-JP">("zh-CN");
+  const { language, setLanguage } = useI18n();
   const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
   const [preferencesReady, setPreferencesReady] = useState(false);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const savedLanguage = localStorage.getItem("yusuan-language");
       const savedTheme = localStorage.getItem("yusuan-theme");
-      if (savedLanguage === "zh-CN" || savedLanguage === "ja-JP") setLanguage(savedLanguage);
       if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") setTheme(savedTheme);
       setPreferencesReady(true);
     });
@@ -41,12 +40,11 @@ export function Workspace() {
   useEffect(() => {
     if (!preferencesReady) return;
     document.documentElement.lang = language;
-    localStorage.setItem("yusuan-language", language);
   }, [language, preferencesReady]);
 
   return (
     <div className="app-shell">
-      <Sidebar active={active} onChange={setActive} language={language} />
+      <Sidebar active={active} onChange={setActive} />
       {active === "budget" && <PlanView onNavigate={setActive} />}
       {active === "consumption" && <ConsumptionView />}
       {active === "execution" && <Dashboard onNavigate={setActive} />}
