@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./plan.css";
+import "./settings.css";
 
 export const metadata: Metadata = {
   title: "予算 · 家庭预算工作台",
@@ -13,4 +15,3 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     </html>
   );
 }
-

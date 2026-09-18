@@ -4,6 +4,7 @@ import {
   CircleDollarSign,
   ClipboardList,
   LayoutDashboard,
+  GripVertical,
   Plus,
   ReceiptText,
   Settings,
@@ -19,10 +20,10 @@ export const icons = {
   consumption: ReceiptText,
   dashboard: LayoutDashboard,
   execution: TrendingUp,
+  grip: GripVertical,
   list: ClipboardList,
   money: CircleDollarSign,
   plus: Plus,
   settings: Settings,
   users: Users,
 };
-

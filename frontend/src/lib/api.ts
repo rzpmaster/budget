@@ -4,11 +4,16 @@ export interface ApiCategory { id: string; name: string; color: string; icon: st
 export interface ApiTransaction {
   id: string; transaction_at: string; merchant_name: string; description: string;
   amount: string; currency: string; transaction_type: string; category_id: string;
-  budget_project_id: string | null; expense_owner_type: string; status: string;
+  budget_project_id: string | null; plan_item_id: string | null; expense_owner_type: string; status: string;
   source: string; version: number; category: ApiCategory;
 }
 export interface ApiBudgetItem { id: string; name: string; budget: string; actual: string; variance: string; usage_percent: string | null; status: string; color?: string | null }
 export interface ApiOverview { month: string; total_spending: string; pending_count: number; monthly_budgets: ApiBudgetItem[]; projects: ApiBudgetItem[] }
+export interface ApiAllocation { month: number; amount: string }
+export interface ApiPlanItem { id:string; name:string; total_amount:string; parent_id:string|null; category_id:string|null; color:string; icon:string; description:string; sort_order:number; status:string; version:number; allocations:ApiAllocation[] }
+export interface ApiPlan { id:string; year:number; name:string; currency:string; description:string; status:string; version:number; items:ApiPlanItem[] }
+export interface ApiPlanExecutionItem { id:string; parent_id:string|null; name:string; total_amount:string; actual:string; variance:string; usage_percent:string|null; status:string; monthly_planned:string|null; monthly_actual:string; monthly_hint:string; color:string }
+export interface ApiPlanOverview { plan_id:string; year:number; name:string; status:string; month:number; total_planned:string; total_actual:string; variance:string; pending_count:number; unassigned_count:number; items:ApiPlanExecutionItem[] }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const organization = typeof window === 'undefined' ? '' : sessionStorage.getItem('organization') ?? '';
@@ -37,12 +42,20 @@ export const api = {
   deleteTransaction: (id: string, version: number) => request(`/transactions/${id}?version=${version}`, {method:'DELETE'}),
   createProject: (name: string, amount: string) => request('/budget-projects', {method: 'POST', body: JSON.stringify({name, amount})}),
   createMonthly: (category_id: string, base_amount: string, month: string) => request('/monthly-budgets', {method: 'POST', body: JSON.stringify({category_id, base_amount, effective_from_month: `${month}-01`})}),
+  plans: () => request<ApiPlan[]>('/plans'),
+  createPlan: (year:number, name:string) => request<ApiPlan>('/plans',{method:'POST',body:JSON.stringify({year,name,status:'active'})}),
+  createPlanItem: (planId:string, payload:{name:string;total_amount:string;parent_id?:string|null;color?:string;allocations?:ApiAllocation[]}) => request<ApiPlanItem>(`/plans/${planId}/items`,{method:'POST',body:JSON.stringify(payload)}),
+  updatePlanItem: (itemId:string, payload:{name:string;total_amount:string;parent_id:string|null;category_id:string|null;color:string;icon:string;description:string;sort_order:number;version:number}) => request<ApiPlanItem>(`/plan-items/${itemId}`,{method:'PUT',body:JSON.stringify(payload)}),
+  reorderPlanItems: (planId:string, groups:{parent_id:string;item_ids:string[]}[]) => request<ApiPlanItem[]>(`/plans/${planId}/items/reorder`,{method:'PUT',body:JSON.stringify({groups})}),
+  deletePlanItem: (itemId:string, version:number) => request<{status:string}>(`/plan-items/${itemId}?version=${version}`,{method:'DELETE'}),
+  setAllocations: (itemId:string, allocations:ApiAllocation[]) => request<ApiPlanItem>(`/plan-items/${itemId}/allocations`,{method:'PUT',body:JSON.stringify(allocations)}),
+  planOverview: (month:string) => { const [year,value]=month.split('-'); return request<ApiPlanOverview>(`/plans/overview?year=${year}&month=${value}`); },
   categories: () => request<ApiCategory[]>("/categories"),
   transactions: () => request<ApiTransaction[]>("/transactions"),
   overview: (month: string) => {
     const [year, value] = month.split("-");
     return request<ApiOverview>(`/budget-execution/overview?year=${year}&month=${value}`);
   },
-  createTransaction: (payload: { merchant_name: string; amount: string; category_id: string; transaction_at: string }) =>
+  createTransaction: (payload: { merchant_name: string; amount: string; category_id: string; transaction_at: string; plan_item_id?:string|null }) =>
     request<ApiTransaction>("/transactions", { method: "POST", body: JSON.stringify({ ...payload, description: "", currency: "CNY", transaction_type: "expense", expense_owner_type: "organization" }) }),
 };

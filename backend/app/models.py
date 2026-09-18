@@ -5,7 +5,17 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -41,6 +51,12 @@ class ProjectStatus(str, enum.Enum):
     archived = "archived"
 
 
+class PlanStatus(str, enum.Enum):
+    draft = "draft"
+    active = "active"
+    archived = "archived"
+
+
 class Organization(Base):
     __tablename__ = "organizations"
 
@@ -72,6 +88,60 @@ class Category(Base):
     color: Mapped[str] = mapped_column(String(16), default="#d65a3a")
     icon: Mapped[str] = mapped_column(String(32), default="circle")
     status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class AnnualPlan(Base):
+    __tablename__ = "annual_plans"
+    __table_args__ = (UniqueConstraint("organization_id", "year"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(120))
+    currency: Mapped[str] = mapped_column(String(3), default="CNY")
+    status: Mapped[PlanStatus] = mapped_column(Enum(PlanStatus), default=PlanStatus.draft)
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(default=1)
+
+    items: Mapped[list[PlanItem]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan", order_by="PlanItem.sort_order"
+    )
+
+
+class PlanItem(Base):
+    __tablename__ = "plan_items"
+    __table_args__ = (UniqueConstraint("annual_plan_id", "parent_id", "name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    annual_plan_id: Mapped[str] = mapped_column(ForeignKey("annual_plans.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("plan_items.id"), nullable=True, index=True)
+    category_id: Mapped[str | None] = mapped_column(ForeignKey("categories.id"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(19, 4), default=0)
+    color: Mapped[str] = mapped_column(String(16), default="#395f6b")
+    icon: Mapped[str] = mapped_column(String(32), default="circle")
+    description: Mapped[str] = mapped_column(Text, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    version: Mapped[int] = mapped_column(default=1)
+
+    plan: Mapped[AnnualPlan] = relationship(back_populates="items")
+    parent: Mapped[PlanItem | None] = relationship(remote_side="PlanItem.id", back_populates="children")
+    children: Mapped[list[PlanItem]] = relationship(back_populates="parent", order_by="PlanItem.sort_order")
+    allocations: Mapped[list[MonthlyAllocation]] = relationship(back_populates="plan_item", cascade="all, delete-orphan")
+
+
+class MonthlyAllocation(Base):
+    __tablename__ = "monthly_allocations"
+    __table_args__ = (UniqueConstraint("plan_item_id", "month"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    plan_item_id: Mapped[str] = mapped_column(ForeignKey("plan_items.id"), index=True)
+    month: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(19, 4), default=0)
+    version: Mapped[int] = mapped_column(default=1)
+
+    plan_item: Mapped[PlanItem] = relationship(back_populates="allocations")
 
 
 class BudgetProject(Base):
@@ -126,6 +196,9 @@ class Transaction(Base):
     budget_project_id: Mapped[str | None] = mapped_column(
         ForeignKey("budget_projects.id"), nullable=True, index=True
     )
+    plan_item_id: Mapped[str | None] = mapped_column(
+        ForeignKey("plan_items.id"), nullable=True, index=True
+    )
     expense_owner_type: Mapped[str] = mapped_column(String(16), default="organization")
     source: Mapped[str] = mapped_column(String(16), default="manual")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -133,3 +206,4 @@ class Transaction(Base):
 
     category: Mapped[Category] = relationship()
     budget_project: Mapped[BudgetProject | None] = relationship(back_populates="transactions")
+    plan_item: Mapped[PlanItem | None] = relationship()
