@@ -137,3 +137,5 @@ Copy-Item .env.example .env
 接口前缀 `/api/v1/organizations/{organization_id}/mailbox`，仅管理员可处理邮件。`POST /parse` 解析缓存；`GET /review-summary`、`GET /statements`、`GET /messages` 查询状态；`GET /statements/{id}/transactions` 支持状态筛选和分页。`POST /transactions/{id}/review` 使用 `{"version":1,"action":"confirm","original_consumption_id":"原消费 ID"}` 确认退款。忽略用 `{"version":1,"action":"ignore"}`。金额、日期、币种或类型异常可在审核时修正；疑似重复需显式 accept_duplicate。金融账户接口已移除，旧表只保留历史兼容。
 
 每次拉取后自动解析；后台也处理既有缓存。首版支持 CMB HTML 表格与 MIME/GB18030；附件和未知格式保留诊断。仓库仅包含合成测试样例，不保存真实邮件或个人交易。启动脚本自动新增 consumption_refund_links 表，已有普通消费候选将按上述规则自动入账。
+
+退款审核会依据商户、金额和日期推荐原消费并展示匹配依据；明确唯一的等额匹配会预选，部分退款或多个相近候选保留人工选择。推荐只读，不自动抵扣；用户确认后才应用退款，仍可手动搜索其他原消费。

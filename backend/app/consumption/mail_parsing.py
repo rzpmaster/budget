@@ -239,6 +239,30 @@ class ReviewInput(BaseModel):
     original_consumption_id: str | None = None
 
 
+MATCH_AMOUNT = Query(None, gt=0, max_digits=19, decimal_places=4)
+
+
+@router.get("/transactions/{transaction_id}/refund-matches")
+def refund_matches(transaction_id: str, amount: Decimal | None = MATCH_AMOUNT,
+                   currency: str | None = Query(None, pattern=r"^[A-Z]{3}$"),
+                   occurred_on: date | None = None, merchant: str | None = Query(None, max_length=160),
+                   actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
+    row = db.scalar(select(StatementTransaction).where(StatementTransaction.id == transaction_id,
+        StatementTransaction.organization_id == actor.organization_id))
+    if not row:
+        raise HTTPException(404, "statement_not_found")
+    candidate = json.loads(row.candidate_json)
+    amount = amount if amount is not None else candidate.get("amount")
+    currency = currency or candidate.get("currency")
+    occurred_on = occurred_on or candidate.get("occurred_on")
+    merchant = merchant if merchant is not None else candidate.get("merchant", "")
+    if not amount or not currency or not occurred_on:
+        return {"recommended_id": None, "ambiguous": False, "matches": []}
+    from app.consumption.refund_matching import suggestions
+    return suggestions(db, actor.organization_id, Decimal(amount), currency,
+                       date.fromisoformat(occurred_on) if isinstance(occurred_on, str) else occurred_on, merchant)
+
+
 @router.post("/transactions/{transaction_id}/review")
 def review_transaction(transaction_id: str, payload: ReviewInput,
                        actor: Membership = ADMINISTRATOR, db: Session = DATABASE):

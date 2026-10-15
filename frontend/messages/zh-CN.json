@@ -527,7 +527,19 @@
     "refundTarget": "剩余可退：{amount}；抵扣原核算日期 {date} 及其预算项目。",
     "clearOriginal": "清除原消费选择",
     "searching": "正在筛选…",
-    "noOriginalMatches": "没有符合条件的原消费，请换个关键词"
+    "noOriginalMatches": "没有符合条件的原消费，请换个关键词",
+    "suggestedMatches": "推荐原消费",
+    "matchHelp": "根据商户、金额和时间推荐，仅供审核；点击确认后才抵扣。也可以在下方搜索其他消费。",
+    "matching": "正在匹配原消费…",
+    "matchPreselected": "已预选明确匹配的原消费，请核对后确认。",
+    "matchAmbiguous": "有多个相近候选，请选择实际对应的原消费。",
+    "matchChoose": "以下为可能的原消费，请核对后选择。",
+    "noMatch": "暂未找到可靠匹配，请在下方手动搜索原消费。",
+    "merchant_exact": "商户一致",
+    "merchant_similar": "商户相似",
+    "amount_exact": "退款等于剩余可退金额",
+    "partial_refund": "可作为部分退款",
+    "time_distance": "消费发生于退款前 {days} 天"
   },
   "mailReviewReasons": {
     "review_required": "需要人工审核",

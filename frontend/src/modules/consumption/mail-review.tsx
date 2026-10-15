@@ -15,6 +15,7 @@ type State = "pending" | "confirmed" | "ignored" | "non_consumption";
 interface Summary {statements: number; pending: number; confirmed: number; ignored: number; non_consumption: number; unsupported: number; processing: number}
 interface Statement {id: string; message_id: string; parser: string; parser_version: string; reason: string; parsed_at: string; total: number; pending: number; confirmed: number; ignored: number; non_consumption: number; start_date: string | null; end_date: string | null; card_tails: string[]}
 interface Transaction {id: string; statement_id: string; version: number; status: State; account_id: string | null; consumption_id: string | null; candidate: {occurred_on?: string | null; posted_on?: string | null; amount?: string | null; currency?: string | null; kind?: string; merchant?: string; card_tail?: string | null; issues: string[]}}
+interface RefundMatches {recommended_id: string | null; ambiguous: boolean; matches: {consumption: Consumption; score: number; days: number; reasons: string[]}[]}
 const currencies = ["CNY", "USD", "JPY", "HKD", "EUR"];
 
 export function MailReview() {
@@ -92,16 +93,33 @@ function ReviewForm({row, base, onClose, onChanged}: {row: Transaction; base: st
   const {refresh, setYear} = useWorkspace();
   const [kind, setKind] = useState(row.candidate.kind === "refund" ? "refund" : "expense");
   const [currency, setCurrency] = useState(row.candidate.currency ?? "CNY");
-  const [original, setOriginal] = useState<Consumption | null>(null);
+  const [originalChoice, setOriginal] = useState<Consumption | null | undefined>(undefined);
+  const [amount, setAmount] = useState(row.candidate.amount ?? "");
+  const [occurred, setOccurred] = useState(row.candidate.occurred_on ?? "");
+  const [merchant, setMerchant] = useState(row.candidate.merchant ?? "");
+  const validMatch = kind === "refund" && /^\d+(?:\.\d{1,4})?$/.test(amount) && Number(amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(occurred);
+  const matchQuery = new URLSearchParams({amount, currency, occurred_on: occurred, merchant});
+  const matches = useLoad<RefundMatches>(validMatch ? `${base}/transactions/${row.id}/refund-matches?${matchQuery}` : null);
+  const original = originalChoice === undefined ? matches.data?.matches.find(value => value.consumption.id === matches.data?.recommended_id)?.consumption ?? null : originalChoice;
   const action = useAction();
   return <Modal title={text("reviewTitle")} busy={action.busy} onClose={onClose}>
     <p className="muted">{text("confirmHelp")}</p>
-    {kind === "refund" && <div className="refund-original-picker"><OriginalExpensePicker key={currency} currency={currency} selected={original} onSelect={setOriginal}/>
+    {kind === "refund" && <div className="refund-original-picker"><h4>{text("suggestedMatches")}</h4><p className="muted">{text("matchHelp")}</p>
+      {matches.loading ? <p role="status">{text("matching")}</p> : matches.data?.matches.length ? <div className="refund-suggestions">
+        <p className="muted">{text(matches.data.recommended_id && original?.id === matches.data.recommended_id ? "matchPreselected" : matches.data.ambiguous ? "matchAmbiguous" : "matchChoose")}</p>
+        {matches.data.matches.map(match => <button type="button" aria-pressed={original?.id === match.consumption.id} className={`refund-suggestion ${original?.id === match.consumption.id ? "selected" : ""}`} key={match.consumption.id} onClick={() => setOriginal(match.consumption)}>
+          <b>{match.consumption.merchant || match.consumption.description}</b>
+          <span>{match.consumption.occurred_on} · {money(match.consumption.net_amount ?? match.consumption.amount, match.consumption.currency)}</span>
+          <small>{match.reasons.map(reason => reason === "time_distance" ? text("time_distance", {days: match.days}) : text(reason as "merchant_exact" | "merchant_similar" | "amount_exact" | "partial_refund")).join(" · ")}</small>
+        </button>)}
+      </div> : validMatch && !matches.error && <p className="muted">{text("noMatch")}</p>}
+      <ErrorNotice error={matches.error}/>
+      <OriginalExpensePicker key={currency} currency={currency} selected={original} onSelect={setOriginal}/>
       {original && <p className="calculation-note">{text("refundTarget", {date: original.accounting_on, amount: money(original.net_amount ?? original.amount, original.currency)})}</p>}
     </div>}
     <form onSubmit={event => {event.preventDefault(); const data = new FormData(event.currentTarget); void action.run(async () => {await write(`${base}/transactions/${row.id}/review`, "POST", {version: row.version, action: "confirm", occurred_on: data.get("occurred"), amount: data.get("amount"), currency, kind, merchant: data.get("merchant"), ...(kind === "refund" ? {original_consumption_id: original?.id} : {}), accept_duplicate: data.get("duplicate") === "on"}); setYear(Number((kind === "refund" ? original!.accounting_on : String(data.get("occurred"))).slice(0, 4))); onClose(); onChanged(); refresh();});}}>
-      <div className="form-grid"><label>{text("date")}<input name="occurred" type="date" required defaultValue={row.candidate.occurred_on ?? ""}/></label><label>{text("type")}<select value={kind} onChange={event => setKind(event.target.value)}><option value="expense">{text("expense")}</option><option value="refund">{text("refund")}</option></select></label><label>{text("amount")}<input name="amount" type="number" min="0.0001" step="0.0001" required defaultValue={row.candidate.amount ?? ""}/></label><label>{text("currency")}<select value={currency} onChange={event => {setCurrency(event.target.value); setOriginal(null);}}>{Array.from(new Set([...currencies, currency])).map(value => <option key={value}>{value}</option>)}</select></label></div>
-      <label>{text("merchant")}<input name="merchant" maxLength={160} defaultValue={row.candidate.merchant ?? ""}/></label>
+      <div className="form-grid"><label>{text("date")}<input name="occurred" type="date" required value={occurred} onChange={event => {setOccurred(event.target.value); setOriginal(undefined);}}/></label><label>{text("type")}<select value={kind} onChange={event => setKind(event.target.value)}><option value="expense">{text("expense")}</option><option value="refund">{text("refund")}</option></select></label><label>{text("amount")}<input name="amount" type="number" min="0.0001" step="0.0001" required value={amount} onChange={event => {setAmount(event.target.value); setOriginal(undefined);}}/></label><label>{text("currency")}<select value={currency} onChange={event => {setCurrency(event.target.value); setOriginal(undefined);}}>{Array.from(new Set([...currencies, currency])).map(value => <option key={value}>{value}</option>)}</select></label></div>
+      <label>{text("merchant")}<input name="merchant" maxLength={160} value={merchant} onChange={event => {setMerchant(event.target.value); setOriginal(undefined);}}/></label>
       <label className="checkbox-label"><input name="duplicate" type="checkbox"/>{text("acceptDuplicate")}</label>{row.candidate.issues.includes("possible_duplicate") && <p className="review-issue"><Reason reason="possible_duplicate"/></p>}
       <ErrorNotice error={action.error}/><div className="form-actions"><button type="button" disabled={action.busy} onClick={onClose}>{text("cancel")}</button><button className="primary" disabled={action.busy || (kind === "refund" && !original)}><Check size={16}/>{action.busy ? text("saving") : text("confirm")}</button></div>
     </form>

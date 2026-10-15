@@ -527,7 +527,19 @@
     "refundTarget": "Remaining refundable amount: {amount}. Offsets the original accounting date {date} and its budget item.",
     "clearOriginal": "Clear original expense",
     "searching": "Searching…",
-    "noOriginalMatches": "No matching expenses. Try another search term."
+    "noOriginalMatches": "No matching expenses. Try another search term.",
+    "suggestedMatches": "Suggested original expenses",
+    "matchHelp": "Suggestions use the merchant, amount and timing. Nothing is deducted until you confirm. You can also search for another expense below.",
+    "matching": "Finding matching expenses…",
+    "matchPreselected": "A clear match has been preselected. Check the details before confirming.",
+    "matchAmbiguous": "Several candidates are similarly matched. Select the expense that was actually refunded.",
+    "matchChoose": "These expenses may match. Check the details and select the correct one.",
+    "noMatch": "No reliable match found. Search for the original expense below.",
+    "merchant_exact": "Merchant matches",
+    "merchant_similar": "Similar merchant",
+    "amount_exact": "Refund equals the remaining refundable amount",
+    "partial_refund": "Eligible for a partial refund",
+    "time_distance": "Expense occurred {days, plural, one {# day} other {# days}} before the refund"
   },
   "mailReviewReasons": {
     "review_required": "Manual review required",

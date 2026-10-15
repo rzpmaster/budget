@@ -142,6 +142,67 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
     asyncio.run(scenario())
 
 
+def test_refund_matches_rank_explain_and_never_confirm(context):
+    from app.consumption.refund_matching import merchant_key, suggestions
+    assert merchant_key("支付宝-测试商店（退款）") == merchant_key("财付通-测试商店")
+    assert merchant_key("支付宝") == ""
+    application, db = context
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member:
+            user_id = await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "match-member@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id))
+            message = MailboxMessage(organization_id=org, mailbox_email="123@qq.com", uid_validity="1", uid="1",
+                encrypted_source=cipher().encrypt(statement_mail()).decode())
+            db.add(message)
+            db.commit()
+            service.parse_cached(message.id, lambda: Session(db.bind))
+            db.expire_all()
+            refund = db.scalar(select(service.StatementTransaction).where(service.StatementTransaction.status == "pending"))
+            path = f"/api/v1/organizations/{org}/mailbox/transactions/{refund.id}/refund-matches"
+            assert (await member.get(path)).status_code == 403
+            other_org = await organization(member)
+            assert (await member.get(path.replace(org, other_org))).status_code == 404
+            partial = (await owner.get(path)).json()
+            assert partial["recommended_id"] is None and len(partial["matches"]) == 1
+            assert "partial_refund" in partial["matches"][0]["reasons"]
+            exact = (await owner.get(path + "?amount=12.34")).json()
+            assert exact["recommended_id"] == exact["matches"][0]["consumption"]["id"]
+            assert exact["matches"][0]["days"] == 3
+            assert "merchant_exact" in exact["matches"][0]["reasons"]
+            assert (await owner.get(path + "?amount=0")).status_code == 422
+            assert (await owner.get(path + "?merchant=Unrelated")).json()["matches"] == []
+            assert db.scalar(select(func.count()).select_from(Consumption)) == 2
+            assert db.get(service.StatementTransaction, refund.id).status == "pending"
+            # A similarly dated equal-amount expense makes the choice ambiguous.
+            for merchant, day, currency, amount, organization_id in [
+                ("Test shop", date(2026, 12, 29), "CNY", "12.34", org),
+                ("Test shop", date(2027, 1, 3), "CNY", "12.34", org),
+                ("Test shop", date(2026, 12, 30), "USD", "12.34", org),
+                ("Test shop", date(2026, 12, 30), "CNY", "1", org),
+            ]:
+                db.add(Consumption(organization_id=organization_id, created_by=user_id, occurred_on=day,
+                    accounting_on=day, currency=currency, amount=Decimal(amount), kind="expense", merchant=merchant))
+            db.commit()
+            ambiguous = (await owner.get(path + "?amount=12.34")).json()
+            assert ambiguous["recommended_id"] is None and ambiguous["ambiguous"]
+            assert len(ambiguous["matches"]) == 2
+            assert ambiguous["matches"][0]["days"] < ambiguous["matches"][1]["days"]
+            # A partially refunded expense cannot be matched above its remaining balance.
+            original = ambiguous["matches"][0]["consumption"]["id"]
+            reviewed = await owner.post(path.replace("/refund-matches", "/review"), json={
+                "version": 1, "action": "confirm", "original_consumption_id": original})
+            assert reviewed.status_code == 200
+            options = suggestions(db, org, Decimal("12.34"), "CNY", date(2027, 1, 2), "Test shop")
+            assert original not in [match["consumption"].id for match in options["matches"]]
+            assert db.get(service.StatementTransaction, refund.id).status == "confirmed"
+            assert db.scalar(select(func.count()).select_from(Consumption).where(Consumption.kind == "refund")) == 1
+
+    asyncio.run(scenario())
+
+
 def test_bad_cipher_is_diagnostic_not_a_crash(context):
     application, db = context
     async def setup():
