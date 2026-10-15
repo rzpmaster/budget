@@ -10,6 +10,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'service-process.ps1')
 $frontendPath = Join-Path $projectRoot 'frontend'
 $npmName = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $npmExecutable = (Get-Command $npmName -CommandType Application -ErrorAction Stop |
@@ -27,9 +28,10 @@ try {
         throw 'Frontend dependencies are missing. Run scripts/start-web.ps1 -Install first.'
     }
     Write-Host "Frontend: http://127.0.0.1:${Port}"
-    Write-Host 'Start the backend in another terminal with scripts/start.ps1. Press Ctrl+C to stop.'
-    & $npmExecutable run dev -- --port "$Port"
-    if ($LASTEXITCODE -notin @(0, 130)) { throw "Frontend exited with code $LASTEXITCODE." }
+    Write-Host 'Start the backend in another terminal with scripts/start-api.ps1. Press Ctrl+C to stop.'
+    $nodeExecutable = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $nextCli = Join-Path $frontendPath 'node_modules/next/dist/bin/next'
+    Start-ProjectService -Name web -Executable $nodeExecutable -Arguments @(('"' + $nextCli + '"'), 'dev', '--hostname', '127.0.0.1', '--port', "$Port") -WorkingDirectory $frontendPath
 } finally {
     $env:BACKEND_URL = $previousBackendUrl
     Pop-Location

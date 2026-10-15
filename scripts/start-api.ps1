@@ -13,6 +13,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'service-process.ps1')
 $backendPath = Join-Path $projectRoot 'backend'
 $venvWindows = Join-Path $backendPath '.venv/Scripts/python.exe'
 $venvUnix = Join-Path $backendPath '.venv/bin/python'
@@ -53,7 +54,7 @@ try {
 
     & $pythonExecutable -c 'import fastapi, uvicorn, sqlalchemy, pydantic_settings'
     if ($LASTEXITCODE -ne 0) {
-        throw 'Backend dependencies are missing. Run scripts/start.ps1 -Install first.'
+        throw 'Backend dependencies are missing. Run scripts/start-api.ps1 -Install first.'
     }
 
     $environmentPath = Join-Path $backendPath '.env'
@@ -69,8 +70,7 @@ try {
     Write-Host 'Press Ctrl+C to stop.'
     $serverArguments = @('-m', 'uvicorn', 'app.main:app', '--host', $BindAddress, '--port', "$Port")
     if ($Reload) { $serverArguments += '--reload' }
-    & $pythonExecutable @serverArguments
-    if ($LASTEXITCODE -notin @(0, 130)) { throw "Server exited with code $LASTEXITCODE." }
+    Start-ProjectService -Name api -Executable $pythonExecutable -Arguments $serverArguments -WorkingDirectory $backendPath
 } finally {
     Pop-Location
 }

@@ -64,13 +64,13 @@
 
 ```powershell
 # 首次使用：创建 backend/.venv 并安装后端依赖
-.\scripts\start.ps1 -Install
+.\scripts\start-api.ps1 -Install
 
 # 后续启动，可选开启开发热重载
-.\scripts\start.ps1 -Reload
+.\scripts\start-api.ps1 -Reload
 
 # 自定义端口或 Python 可执行文件
-.\scripts\start.ps1 -Port 8010 -PythonPath 'C:\path\to\python.exe'
+.\scripts\start-api.ps1 -Port 8010 -PythonPath 'C:\path\to\python.exe'
 ```
 
 脚本优先使用项目虚拟环境，否则使用 PATH 中的 Python；要求 Python 3.12+。它从 `backend` 启动，首次自动复制 `.env.example` 为 `.env`，初始化缺失数据表，再以前台方式启动 API，按 Ctrl+C 停止。已有 `.env` 不会覆盖；只有显式指定 `-Install` 才安装依赖。后端脚本只启动 API，前端在另一个终端启动。
@@ -85,6 +85,14 @@
 ```
 
 打开 `http://127.0.0.1:3000`。前端同源代理 `/api/v1`，默认连接 `http://127.0.0.1:8000`，后端 `ALLOWED_ORIGINS` 须包含实际前端地址。自定义代理地址由 `BACKEND_URL` 提供；生产构建时也须设置它，因为重写规则在构建时确定。后端和前端均以前台运行，分别按 Ctrl+C 停止。
+
+在 Windows 下，也可以从第三个终端一次关闭本项目的前后端服务：
+
+```powershell
+.\scripts\stop.ps1
+```
+
+启动脚本在 `.runtime/` 记录进程 ID、启动时间和可执行文件路径；停止脚本核对身份后关闭整棵服务进程树，包括热重载子进程，自定义端口也适用。进程记录不提交 Git，重复停止可安全执行。兼容旧启动方式时，仅识别本项目虚拟环境启动的 Uvicorn，以及命令行包含本项目 Next.js 完整路径的开发服务；不会仅凭端口或 `python/node` 名称关闭进程。旧脚本通过全局 Python 或自定义 `-PythonPath` 启动且没有进程记录的后端，请在原终端按 Ctrl+C 停止一次，之后使用新版脚本启动。
 
 前端检查：在 `frontend` 执行 `npm run typecheck`、`npm run lint`、`npm run build`。当前锁定的开发期 ESLint 依赖存在 braces 传递依赖审计告警，暂无兼容补丁；不要使用 `npm audit fix --force` 强行降级框架工具。生产依赖审计单独使用 `npm audit --omit=dev`。
 
@@ -110,4 +118,4 @@ Copy-Item .env.example .env
 
 使用 VS Code 打开项目根目录，工作区默认解释器指向 `backend/.venv`，新终端自动激活该环境；测试发现和执行目录设为 `backend`。所需 Python、Pylance 和 Python Environments 扩展已在工作区推荐。
 
-首次使用先创建并安装虚拟环境，可运行 `scripts/start.ps1 -Install`。如果此工作区此前已经选择过其他解释器，执行一次 `Python: Select Interpreter`，选择 `backend/.venv/Scripts/python.exe`，然后关闭旧终端并新建终端；后续会记住选择。
+首次使用先创建并安装虚拟环境，可运行 `scripts/start-api.ps1 -Install`。如果此工作区此前已经选择过其他解释器，执行一次 `Python: Select Interpreter`，选择 `backend/.venv/Scripts/python.exe`，然后关闭旧终端并新建终端；后续会记住选择。
