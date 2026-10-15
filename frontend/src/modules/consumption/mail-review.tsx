@@ -8,10 +8,11 @@ import {write} from "@/shared/api";
 import {Empty, ErrorNotice, Loading, Modal, Pager} from "@/shared/ui";
 import {useMoney} from "@/i18n/money";
 import type {Consumption} from "@/shared/types";
+import {OriginalExpensePicker} from "./original-expense-picker";
 import {catalogs} from "@/i18n/catalogs";
 
 type State = "pending" | "confirmed" | "ignored" | "non_consumption";
-interface Summary {pending: number; confirmed: number; ignored: number; non_consumption: number; unsupported: number; processing: number}
+interface Summary {statements: number; pending: number; confirmed: number; ignored: number; non_consumption: number; unsupported: number; processing: number}
 interface Statement {id: string; message_id: string; parser: string; parser_version: string; reason: string; parsed_at: string; total: number; pending: number; confirmed: number; ignored: number; non_consumption: number; start_date: string | null; end_date: string | null; card_tails: string[]}
 interface Transaction {id: string; statement_id: string; version: number; status: State; account_id: string | null; consumption_id: string | null; candidate: {occurred_on?: string | null; posted_on?: string | null; amount?: string | null; currency?: string | null; kind?: string; merchant?: string; card_tail?: string | null; issues: string[]}}
 const currencies = ["CNY", "USD", "JPY", "HKD", "EUR"];
@@ -53,7 +54,7 @@ function ReviewPanel() {
         <span>{statement.start_date && statement.end_date ? text("dateRange", {start: statement.start_date, end: statement.end_date}) : text("noDateRange")}</span>
         <small>{statement.card_tails.length ? text("tails", {tails: statement.card_tails.join(", ")}) : text("noCard")}{" · "}{text("rowCount", {count: statement.total})}</small>
       </button>)}</div>
-      {(offset > 0 || statements.data.length === 30) && <Pager offset={offset} count={statements.data.length} onChange={value => {setOffset(value); setSelected(null);}}/>}
+      {(offset > 0 || statements.data.length === 30) && <Pager offset={offset} count={statements.data.length} total={summary.data?.statements} onChange={value => {setOffset(value); setSelected(null);}}/>}
       {current && <StatementDetails key={current.id} statement={current} base={base} revision={revision + local} onChanged={reload}/>}
     </> : !statements.error && <Empty title={text("empty")}>{text("emptyHelp")}</Empty>}
   </section>;
@@ -88,22 +89,14 @@ function StatementDetails({statement, base, revision, onChanged}: {statement: St
 function ReviewForm({row, base, onClose, onChanged}: {row: Transaction; base: string; onClose: () => void; onChanged: () => void}) {
   const text = useTranslations("mailReview");
   const money = useMoney();
-  const {organization, refresh, setYear} = useWorkspace();
+  const {refresh, setYear} = useWorkspace();
   const [kind, setKind] = useState(row.candidate.kind === "refund" ? "refund" : "expense");
   const [currency, setCurrency] = useState(row.candidate.currency ?? "CNY");
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
   const [original, setOriginal] = useState<Consumption | null>(null);
-  const candidates = useLoad<Consumption[]>(`/organizations/${organization.id}/consumptions?kind=expense&limit=30&offset=${offset}&search=${encodeURIComponent(search)}`);
-  const options = (candidates.data ?? []).filter(item => item.currency === currency && item.refund_status !== "full");
-  if (original && !options.some(item => item.id === original.id)) options.unshift(original);
   const action = useAction();
   return <Modal title={text("reviewTitle")} busy={action.busy} onClose={onClose}>
     <p className="muted">{text("confirmHelp")}</p>
-    {kind === "refund" && <div className="refund-original-picker"><form className="search-form" onSubmit={event => {event.preventDefault(); setOffset(0); setSearch(query);}}><input aria-label={text("searchOriginal")} placeholder={text("searchOriginal")} value={query} onChange={event => setQuery(event.target.value)}/><button>{text("search")}</button></form>
-      <label>{text("originalExpense")}<select value={original?.id ?? ""} onChange={event => setOriginal(options.find(item => item.id === event.target.value) ?? null)}><option value="">{text("chooseOriginal")}</option>{options.map(item => <option key={item.id} value={item.id}>{item.occurred_on} · {item.merchant || item.description || text("missing")} · {money(item.net_amount ?? item.amount, item.currency)}</option>)}</select></label>
-      <ErrorNotice error={candidates.error}/>{candidates.loading && <Loading/>}{candidates.data && (offset > 0 || candidates.data.length === 30) && <Pager offset={offset} count={candidates.data.length} onChange={setOffset}/>}
+    {kind === "refund" && <div className="refund-original-picker"><OriginalExpensePicker key={currency} currency={currency} selected={original} onSelect={setOriginal}/>
       {original && <p className="calculation-note">{text("refundTarget", {date: original.accounting_on, amount: money(original.net_amount ?? original.amount, original.currency)})}</p>}
     </div>}
     <form onSubmit={event => {event.preventDefault(); const data = new FormData(event.currentTarget); void action.run(async () => {await write(`${base}/transactions/${row.id}/review`, "POST", {version: row.version, action: "confirm", occurred_on: data.get("occurred"), amount: data.get("amount"), currency, kind, merchant: data.get("merchant"), ...(kind === "refund" ? {original_consumption_id: original?.id} : {}), accept_duplicate: data.get("duplicate") === "on"}); setYear(Number((kind === "refund" ? original!.accounting_on : String(data.get("occurred"))).slice(0, 4))); onClose(); onChanged(); refresh();});}}>

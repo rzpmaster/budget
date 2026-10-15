@@ -203,6 +203,10 @@ def test_automatic_expenses_and_linked_partial_full_refunds(context):
             original = next(row for row in (await owner.get(path + "/consumptions")).json() if row["id"] == original_id)
             assert original["net_amount"] == "7.3400" and original["refund_status"] == "partial"
             assert original["amount"] == "12.3400" and original["refunded_amount"] == "5.0000"
+            page = (await owner.get(path + "/consumptions?paginated=true&kind=expense&limit=1")).json()
+            assert page["total"] == 2 and len(page["items"]) == 1
+            filtered = (await owner.get(path + "/consumptions/refund-options?currency=CNY&search=Test%20shop")).json()
+            assert len(filtered) == 1 and filtered[0]["id"] == original_id
             assert db.get(Distribution, refund_id).item_id == item.id
             overview = (await owner.get(path + "/analysis/overview?year=2026&currency=CNY")).json()
             assert Decimal(overview["annual"]["net"]) == Decimal("7.34")
@@ -223,6 +227,8 @@ def test_automatic_expenses_and_linked_partial_full_refunds(context):
             assert len(visible) == 2
             original = next(row for row in visible if row["id"] == original_id)
             assert original["refund_status"] == "full" and Decimal(original["net_amount"]) == 0
+            options = (await owner.get(path + "/consumptions/refund-options?currency=CNY")).json()
+            assert original_id not in [item["id"] for item in options]
             overview = (await owner.get(path + "/analysis/overview?year=2026&currency=CNY")).json()
             assert Decimal(overview["annual"]["net"]) == 0
             assert Decimal(overview["annual"]["outside_net"]) == 0

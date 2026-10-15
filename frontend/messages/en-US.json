@@ -28,7 +28,8 @@
     "valueRecords": "{v0, plural, one {# record} other {# records}}",
     "previous": "Previous",
     "next": "Next",
-    "unset": "Not set"
+    "unset": "Not set",
+    "pagePosition": "Page {page} of {pages} · {count, plural, one {# record} other {# records}}"
   },
   "auth": {
     "connectionFailed": "Connection failed",
@@ -523,7 +524,10 @@
     "search": "Search",
     "originalExpense": "Original expense",
     "chooseOriginal": "Select the expense being refunded",
-    "refundTarget": "Remaining refundable amount: {amount}. Offsets the original accounting date {date} and its budget item."
+    "refundTarget": "Remaining refundable amount: {amount}. Offsets the original accounting date {date} and its budget item.",
+    "clearOriginal": "Clear original expense",
+    "searching": "Searching…",
+    "noOriginalMatches": "No matching expenses. Try another search term."
   },
   "mailReviewReasons": {
     "review_required": "Manual review required",

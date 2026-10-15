@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
+from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.consumption.models import Consumption
@@ -33,11 +34,31 @@ def authorize(actor: Membership, item: Consumption) -> None:
         raise HTTPException(403, "当前仅有只读权限")
 
 
-@router.get("", response_model=list[ConsumptionRead])
+class ConsumptionPage(BaseModel):
+    items: list[ConsumptionRead]
+    total: int
+
+
+@router.get("/refund-options", response_model=list[ConsumptionRead])
+def refund_options(search: str = Query(default="", max_length=160),
+                   currency: str = Query(default="CNY", pattern=r"^[A-Z]{3}$"),
+                   actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    query = select(Consumption).where(Consumption.organization_id == actor.organization_id,
+        Consumption.deleted_at.is_(None), Consumption.status == "confirmed",
+        Consumption.kind == "expense", Consumption.currency == currency)
+    if search.strip():
+        query = query.where(or_(Consumption.merchant.contains(search.strip(), autoescape=True),
+                                Consumption.description.contains(search.strip(), autoescape=True)))
+    rows = annotate(db, db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)).all())
+    return [row for row in rows if row.net_amount > 0]
+
+
+@router.get("", response_model=list[ConsumptionRead] | ConsumptionPage)
 def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                             year: int | None = Query(default=None, ge=2000, le=2200),
                             search: str = Query(default="", max_length=160),
                             kind: str | None = Query(default=None, pattern=r"^(expense|refund)$"),
+                            paginated: bool = False,
                             actor: Membership = Depends(current_member),
                             db: Session = Depends(get_db)):
     query = select(Consumption).where(
@@ -52,8 +73,10 @@ def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1,
     if search.strip():
         query = query.where(or_(Consumption.merchant.contains(search.strip(), autoescape=True),
                                 Consumption.description.contains(search.strip(), autoescape=True)))
-    return annotate(db, db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) if paginated else None
+    items = annotate(db, db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)
                        .offset(offset).limit(limit)).all())
+    return {"items": items, "total": total} if paginated else items
 
 
 @router.post("", response_model=ConsumptionRead, status_code=201)

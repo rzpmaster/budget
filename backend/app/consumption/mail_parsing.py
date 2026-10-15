@@ -192,7 +192,8 @@ def review_summary(actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
     messages = dict(db.execute(select(MailboxMessage.status, func.count()).where(
         MailboxMessage.organization_id == actor.organization_id,
     ).group_by(MailboxMessage.status)).all())
-    return {"pending": counts.get("pending", 0), "confirmed": counts.get("confirmed", 0),
+    return {"statements": db.scalar(select(func.count()).select_from(MailStatement).where(MailStatement.organization_id == actor.organization_id)),
+        "pending": counts.get("pending", 0), "confirmed": counts.get("confirmed", 0),
         "non_consumption": counts.get("non_consumption", 0), "ignored": counts.get("ignored", 0),
         "unsupported": messages.get("unsupported", 0),
         "processing": sum(messages.get(state, 0) for state in ("pending_parse", "parse_queued", "parsing"))}

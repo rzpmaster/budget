@@ -45,5 +45,5 @@ export function Pager({ offset, count, total, onChange }: {
     onChange: (offset: number) => void;
 }) {
     const text = useTranslations("common");
-    return <div className="pager"><small>{total === undefined ? text("recordsValueValue", { v0: offset + 1, v1: offset + count }) : text("valueRecords", { v0: total })}</small><button disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - 30))}>{text("previous")}</button><button disabled={total === undefined ? count < 30 : offset + count >= total} onClick={() => onChange(offset + 30)}>{text("next")}</button></div>;
+    return <div className="pager"><small>{total === undefined ? text("recordsValueValue", { v0: offset + 1, v1: offset + count }) : text("pagePosition", {page: Math.min(Math.floor(offset / 30) + 1, Math.max(1, Math.ceil(total / 30))), pages: Math.max(1, Math.ceil(total / 30)), count: total})}</small><button disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - 30))}>{text("previous")}</button><button disabled={total === undefined ? count < 30 : offset + count >= total} onClick={() => onChange(offset + 30)}>{text("next")}</button></div>;
 }
