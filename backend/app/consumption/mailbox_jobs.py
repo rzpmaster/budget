@@ -1,7 +1,9 @@
 """Read-only IMAP polling. Imported messages await a bank parser; they are not expenses."""
 import asyncio
 from contextlib import suppress
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, UTC
+from zoneinfo import ZoneInfo
+from croniter import croniter
 from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr
@@ -16,6 +18,7 @@ from sqlalchemy import Date, DateTime, ForeignKey, String, Text, UniqueConstrain
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import SessionLocal, Base, new_id, utc_now
+from app.identity.models import Organization
 
 
 class MailboxPolling(Base):
@@ -33,6 +36,25 @@ class MailboxPolling(Base):
     verification_result: Mapped[str] = mapped_column(String(40), default="unverified")
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_token: Mapped[str | None] = mapped_column(String(36))
+
+
+DEFAULT_CRON = "0 0 1 * *"
+
+
+class MailboxSchedule(Base):
+    __tablename__ = "mailbox_schedules"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    cron: Mapped[str] = mapped_column(String(120), default=DEFAULT_CRON)
+    requested: Mapped[bool] = mapped_column(default=False)
+
+
+def next_run(expression: str, timezone: str, now=None):
+    return croniter(expression, (now or utc_now()).astimezone(ZoneInfo(timezone)),
+                    max_years_between_matches=8).get_next(datetime).astimezone(UTC)
+
+
+def sender_rules(raw):
+    return [{"address": item, "note": ""} if isinstance(item, str) else item for item in json.loads(raw)]
 
 
 class MailboxMessage(Base):
@@ -89,8 +111,9 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
     token = new_id()
     with factory() as db:
         claimed = db.execute(update(MailboxPolling).where(
-            MailboxPolling.organization_id == organization_id, MailboxPolling.enabled.is_(True),
-            MailboxPolling.next_run_at <= now,
+            MailboxPolling.organization_id == organization_id,
+            or_(MailboxPolling.organization_id.in_(select(MailboxSchedule.organization_id).where(MailboxSchedule.requested.is_(True))),
+                (MailboxPolling.enabled.is_(True) & (MailboxPolling.next_run_at <= now))),
             or_(MailboxPolling.lease_until.is_(None), MailboxPolling.lease_until <= now),
         ).values(lease_until=now + timedelta(minutes=30), lease_token=token))
         if claimed.rowcount != 1:
@@ -102,7 +125,7 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
         if not connection:
             return
         version, email, encrypted = connection.version, connection.email, connection.encrypted_code
-        senders = json.loads(options.senders_json)
+        senders = [item["address"] for item in sender_rules(options.senders_json)]
         since = options.since
         known_rows = db.execute(select(MailboxMessage.uid_validity, MailboxMessage.uid).where(
             MailboxMessage.organization_id == organization_id, MailboxMessage.mailbox_email == email,
@@ -171,12 +194,18 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
         with factory() as db:
             row = db.get(MailboxPolling, organization_id)
             if row and row.lease_token == token:
-                db.execute(update(MailboxPolling).where(
+                schedule = db.get(MailboxSchedule, organization_id)
+                completed = db.execute(update(MailboxPolling).where(
                     MailboxPolling.organization_id == organization_id,
                     MailboxPolling.lease_token == token,
                 ).values(last_run_at=utc_now(), last_result=result, last_imported=imported,
-                    next_run_at=utc_now() + timedelta(minutes=row.interval_minutes) if row.enabled else None,
+                    next_run_at=next_run(
+                        (schedule.cron if schedule else DEFAULT_CRON),
+                        db.get(Organization, organization_id).timezone,
+                    ) if row.enabled else None,
                     lease_until=None, lease_token=None))
+                if completed.rowcount == 1 and schedule:
+                    schedule.requested = False
                 db.commit()
 
 
@@ -185,7 +214,8 @@ async def scheduler() -> None:
         try:
             with SessionLocal() as db:
                 due = list(db.scalars(select(MailboxPolling.organization_id).where(
-                    MailboxPolling.enabled.is_(True), MailboxPolling.next_run_at <= utc_now(),
+                    or_(MailboxPolling.organization_id.in_(select(MailboxSchedule.organization_id).where(MailboxSchedule.requested.is_(True))),
+                        MailboxPolling.enabled.is_(True) & (MailboxPolling.next_run_at <= utc_now())),
                 )))
             for organization_id in due:
                 await asyncio.to_thread(poll_one, organization_id)

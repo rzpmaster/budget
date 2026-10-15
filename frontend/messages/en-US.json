@@ -140,7 +140,7 @@
     "startDate": "Retrieve messages from",
     "senderFilter": "Sender addresses to process",
     "senderPlaceholder": "Enter one complete email address per line",
-    "senderHelp": "Separate up to 50 addresses with line breaks, commas or semicolons. Addresses are matched exactly. At least one address is required for scheduled polling.",
+    "senderHelp": "Add up to 50 senders. Full email addresses are matched exactly; notes are for reference only.",
     "pollingHelp": "Polling accesses the inbox in read-only mode and leaves read/unread flags unchanged. Matching messages are deduplicated and stored with encryption for parsing. CMB statement parsing is not yet available; retrieved messages do not create spending records.",
     "verifiedAt": "Last successful connection test",
     "lastPull": "Last polling attempt",
@@ -151,7 +151,17 @@
     "pollingOff": "Disabled",
     "messageCount": "{count, plural, one {# message} other {# messages}}",
     "testConnection": "Test connection",
-    "testingConnection": "Testing connection…"
+    "testingConnection": "Testing connection…",
+    "cronExpression": "Cron expression",
+    "cronHelp": "Minute hour day-of-month month day-of-week. Default: 0 0 1 * * (midnight on the first of each month). Time zone: {timezone}.",
+    "senderAddress": "Sender email address",
+    "senderNote": "Note (optional)",
+    "addSender": "Add sender",
+    "removeSender": "Remove",
+    "pullNow": "Retrieve now",
+    "pullHelp": "Manual retrieval uses saved settings. Save any changes first. It also works when scheduled polling is off; retrieval starts as soon as the job is submitted.",
+    "pullQueued": "Retrieval queued. Waiting to start.",
+    "pullRunning": "Retrieving messages…"
   },
   "distribution": {
     "projectUnavailable": "Budget item unavailable",
@@ -407,7 +417,11 @@
     "mailboxConflict": "Mailbox settings changed. Refresh and try again.",
     "mailboxChanged": "Mailbox settings changed. Refresh and try again.",
     "decryption_failed": "The saved authorization code could not be decrypted. Enter and save it again.",
-    "senderRequired": "Add at least one sender address before enabling scheduled polling."
+    "senderRequired": "Add at least one sender address before enabling scheduled polling.",
+    "invalid_cron": "Enter a valid five-field Cron expression.",
+    "sender_duplicate": "Sender email addresses must be unique.",
+    "senders_required": "Save at least one sender before retrieving messages.",
+    "pull_busy": "A retrieval job is already queued or running."
   },
   "languageName": "English",
   "metadata": {

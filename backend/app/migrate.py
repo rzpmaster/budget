@@ -1,13 +1,24 @@
 """Initialize a fresh database explicitly: python -m app.migrate."""
 from app.consumption.models import Consumption  # noqa: F401
 from app.consumption.mailbox import MailboxConnection  # noqa: F401
-from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage  # noqa: F401
+from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage, MailboxSchedule, DEFAULT_CRON, next_run  # noqa: F401
 from app.budget.models import AnnualBudget, BudgetItem, MonthlyAllocation  # noqa: F401
 from app.distribution.models import Distribution  # noqa: F401
 from app.core.audit import AuditEvent  # noqa: F401
-from app.core.database import Base, engine
+from app.core.database import Base, engine, SessionLocal
+from sqlalchemy import select
 from app.identity.models import LoginSession, Membership, Organization, User  # noqa: F401
+
+
+def migrate_mailbox_schedules(db):
+    for polling in db.scalars(select(MailboxPolling)):
+        if not db.get(MailboxSchedule, polling.organization_id):
+            db.add(MailboxSchedule(organization_id=polling.organization_id, cron=DEFAULT_CRON))
+            polling.next_run_at = next_run(DEFAULT_CRON, db.get(Organization, polling.organization_id).timezone) if polling.enabled else None
+    db.commit()
 
 
 if __name__ == "__main__":
     Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        migrate_mailbox_schedules(db)

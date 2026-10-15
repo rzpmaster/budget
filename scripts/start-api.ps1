@@ -52,7 +52,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     }
 
-    & $pythonExecutable -c 'import fastapi, uvicorn, sqlalchemy, pydantic_settings'
+    & $pythonExecutable -c 'import fastapi, uvicorn, sqlalchemy, pydantic_settings, cryptography, croniter'
     if ($LASTEXITCODE -ne 0) {
         throw 'Backend dependencies are missing. Run scripts/start-api.ps1 -Install first.'
     }

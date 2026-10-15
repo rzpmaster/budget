@@ -333,11 +333,11 @@ def test_mailbox_test_and_schedule_require_admin_and_preserve_secret(context, mo
             assert not (await owner.get(path)).json()["configured"]
             invalid = await owner.put(path, json={**credentials, "polling_enabled": True})
             assert invalid.status_code == 422
-            saved = await owner.put(path, json={**credentials, "polling_enabled": True, "senders": ["Bank@Example.com"], "interval_minutes": 15, "since": "2026-01-01"})
+            saved = await owner.put(path, json={**credentials, "polling_enabled": True, "senders": ["Bank@Example.com"], "cron": "0 0 1 * *", "since": "2026-01-01"})
             assert saved.status_code == 200, saved.text
-            assert saved.json()["senders"] == ["bank@example.com"]
+            assert saved.json()["senders"] == [{"address": "bank@example.com", "note": ""}]
             assert saved.json()["next_run_at"] is not None
-            assert saved.json()["interval_minutes"] == 15
+            assert saved.json()["cron"] == "0 0 1 * *"
             assert (await owner.post(path + "/test", json={"email": "123@qq.com", "version": 1})).json()["ok"]
             assert calls[-1] == ("123@qq.com", "private-test-code")
             verified = (await owner.get(path)).json()
@@ -347,8 +347,8 @@ def test_mailbox_test_and_schedule_require_admin_and_preserve_secret(context, mo
             assert (await owner.post(path + "/test", json=credentials)).status_code == 409
             disabled = await owner.put(path, json={"email": "123@qq.com", "version": 1, "polling_enabled": False})
             assert disabled.json()["next_run_at"] is None
-            assert disabled.json()["senders"] == ["bank@example.com"]
-            assert (await owner.put(path, json={"email": "123@qq.com", "version": 2, "interval_minutes": 1})).status_code == 422
+            assert disabled.json()["senders"] == [{"address": "bank@example.com", "note": ""}]
+            assert (await owner.put(path, json={"email": "123@qq.com", "version": 2, "cron": "not a cron"})).status_code == 422
             stored = db.get(mailbox.MailboxConnection, org)
             stored.encrypted_code = "invalid-ciphertext"
             db.commit()
@@ -479,3 +479,87 @@ def test_mailbox_upgrade_adds_tables_without_replacing_existing_configuration(tm
         assert session.get(MailboxPolling, "legacy-org") is None
         assert session.scalar(select(MailboxMessage)) is None
     legacy.dispose()
+
+
+def test_cron_uses_organization_timezone_and_crosses_year():
+    from datetime import UTC
+    from app.consumption.mailbox_jobs import next_run, DEFAULT_CRON
+    assert next_run(DEFAULT_CRON, "Asia/Shanghai", datetime(2026, 12, 31, 15, 59, tzinfo=UTC)) == datetime(2026, 12, 31, 16, tzinfo=UTC)
+    assert next_run(DEFAULT_CRON, "Asia/Shanghai", datetime(2026, 12, 31, 16, tzinfo=UTC)) == datetime(2027, 1, 31, 16, tzinfo=UTC)
+
+
+def test_manual_pull_notes_permissions_and_disabled_schedule(context, monkeypatch):
+    from app.consumption import mailbox
+    from app.consumption import mailbox_jobs as jobs
+    from app.core.database import utc_now
+    from datetime import timedelta
+    application, db = context
+    dispatched = []
+    monkeypatch.setattr(mailbox, "poll_one", lambda org: dispatched.append(org))
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member:
+            await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "pull-member@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id))
+            db.commit()
+            path = f"/api/v1/organizations/{org}/mailbox"
+            credentials = {"email": "123@qq.com", "authorization_code": "private-code", "version": 0}
+            for expression in ["* * * * * *", "0 0 31 2 *", "invalid"]:
+                assert (await owner.put(path, json={**credentials, "cron": expression})).status_code == 422
+            assert (await owner.put(path, json={**credentials, "senders": ["bank@example.com", "Bank@example.com"]})).status_code == 422
+            saved = await owner.put(path, json={**credentials, "senders": [{"address": "Bank@Example.com", "note": "CMB statements"}]})
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["senders"] == [{"address": "bank@example.com", "note": "CMB statements"}]
+            assert saved.json()["cron"] == "0 0 1 * *"
+            assert saved.json()["polling_enabled"] is False
+            assert (await member.post(path + "/pull", json={"version": 1})).status_code == 403
+            assert (await owner.post(path + "/pull", json={"version": 9})).status_code == 409
+            queued = await owner.post(path + "/pull", json={"version": 1})
+            assert queued.status_code == 202 and queued.json()["queued"]
+            assert dispatched == [org]
+            assert (await owner.post(path + "/pull", json={"version": 1})).status_code == 409
+            # Execute the persisted manual request through the real worker with scheduling disabled.
+            calls = []
+            def offline(*args):
+                calls.append(True)
+                raise TimeoutError()
+            monkeypatch.setattr(jobs, "open_mailbox", offline)
+            jobs.poll_one(org, lambda: Session(db.bind))
+            db.expire_all()
+            status = (await owner.get(path)).json()
+            assert calls == [True] and not status["queued"] and not status["running"]
+            assert status["last_result"] == "timeout" and status["next_run_at"] is None
+            options = db.get(jobs.MailboxPolling, org)
+            options.lease_until = utc_now() + timedelta(minutes=5)
+            db.commit()
+            assert (await owner.post(path + "/pull", json={"version": 1})).status_code == 409
+    asyncio.run(scenario())
+
+
+def test_legacy_interval_migrates_to_monthly_without_touching_credentials(context):
+    from app.migrate import migrate_mailbox_schedules
+    from app.consumption.mailbox import MailboxConnection
+    from app.consumption.mailbox_jobs import MailboxPolling, MailboxSchedule, sender_rules
+    application, db = context
+    async def setup():
+        async with client(application) as owner:
+            await register(owner)
+            return await organization(owner)
+    org = asyncio.run(setup())
+    db.add(MailboxConnection(organization_id=org, email="123@qq.com", encrypted_code="unchanged", version=8))
+    db.add(MailboxPolling(organization_id=org, enabled=True, interval_minutes=15, since=date(2026, 1, 1), senders_json='["bank@example.com"]'))
+    db.commit()
+    migrate_mailbox_schedules(db)
+    schedule = db.get(MailboxSchedule, org)
+    assert schedule.cron == "0 0 1 * *" and not schedule.requested
+    options = db.get(MailboxPolling, org)
+    assert options.enabled and options.next_run_at.day in (28, 29, 30, 31)
+    assert sender_rules(options.senders_json) == [{"address": "bank@example.com", "note": ""}]
+    connection = db.get(MailboxConnection, org)
+    assert connection.encrypted_code == "unchanged" and connection.version == 8
+    schedule.cron = "0 8 * * *"
+    db.commit()
+    migrate_mailbox_schedules(db)
+    assert db.get(MailboxSchedule, org).cron == "0 8 * * *"
