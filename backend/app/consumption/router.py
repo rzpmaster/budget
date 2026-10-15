@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.consumption.models import Consumption
+from app.consumption.events import ConsumptionObserver, consumption_observer
 from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate
 from app.core.audit import record
 from app.core.database import get_db, utc_now
@@ -59,7 +60,7 @@ def create_consumption(payload: ConsumptionInput,
 
 
 def change(db: Session, actor: Membership, item: Consumption, version: int,
-           values: dict, action: str) -> Consumption:
+           values: dict, action: str, observer: ConsumptionObserver) -> Consumption:
     before = ConsumptionRead.model_validate(item).model_dump_json()
     changed = db.execute(update(Consumption).where(
         Consumption.id == item.id, Consumption.organization_id == actor.organization_id,
@@ -69,6 +70,11 @@ def change(db: Session, actor: Membership, item: Consumption, version: int,
         db.rollback()
         raise HTTPException(409, "记录已被修改，请刷新后重试")
     db.refresh(item)
+    try:
+        observer(db, actor, item)
+    except Exception:
+        db.rollback()
+        raise
     record(db, actor.organization_id, actor.user_id, item.id, action, before=before,
            after=ConsumptionRead.model_validate(item).model_dump_json())
     db.commit()
@@ -78,27 +84,30 @@ def change(db: Session, actor: Membership, item: Consumption, version: int,
 @router.put("/{item_id}", response_model=ConsumptionRead)
 def edit_consumption(item_id: str, payload: ConsumptionUpdate,
                            actor: Membership = Depends(current_member),
+                           observer: ConsumptionObserver = Depends(consumption_observer),
                            db: Session = Depends(get_db)):
     item = find(db, actor, item_id)
     authorize(actor, item)
     values = payload.model_dump(exclude={"version", "currency"})
     values["currency"] = payload.currency or item.currency
     values["accounting_on"] = payload.occurred_on
-    return change(db, actor, item, payload.version, values, "consumption.update")
+    return change(db, actor, item, payload.version, values, "consumption.update", observer)
 
 
 @router.delete("/{item_id}", status_code=204)
 def delete_consumption(item_id: str, version: int = Query(ge=1),
                              actor: Membership = Depends(current_member),
+                             observer: ConsumptionObserver = Depends(consumption_observer),
                              db: Session = Depends(get_db)):
     item = find(db, actor, item_id)
     authorize(actor, item)
-    change(db, actor, item, version, {"deleted_at": utc_now()}, "consumption.delete")
+    change(db, actor, item, version, {"deleted_at": utc_now()}, "consumption.delete", observer)
 
 
 @router.post("/{item_id}/restore", response_model=ConsumptionRead)
 def restore_consumption(item_id: str, version: int = Query(ge=1),
                               actor: Membership = Depends(administrator),
+                              observer: ConsumptionObserver = Depends(consumption_observer),
                               db: Session = Depends(get_db)):
     item = find(db, actor, item_id, deleted=True)
-    return change(db, actor, item, version, {"deleted_at": None}, "consumption.restore")
+    return change(db, actor, item, version, {"deleted_at": None}, "consumption.restore", observer)
