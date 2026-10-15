@@ -277,7 +277,7 @@ def test_mailbox_configuration_is_private_encrypted_and_versioned(context, monke
             assert saved.status_code == 200, saved.text
             assert secret not in saved.text
             assert saved.json()["status"] == "configured_unverified"
-            assert saved.json()["sync_available"] is False
+            assert saved.json()["sync_available"] is True
             stored = db.get(MailboxConnection, org)
             assert stored.encrypted_code != secret
             assert Fernet(key).decrypt(stored.encrypted_code.encode()).decode() == secret
@@ -304,3 +304,178 @@ def test_mailbox_generated_key_survives_reopening(tmp_path, monkeypatch):
     encrypted = mailbox.cipher().encrypt(b"example-code")
     assert (tmp_path / ".mailbox.key").is_file()
     assert mailbox.cipher().decrypt(encrypted) == b"example-code"
+
+
+def test_mailbox_test_and_schedule_require_admin_and_preserve_secret(context, monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.consumption import mailbox
+
+    monkeypatch.setenv("MAILBOX_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    calls = []
+    def probe(address, code):
+        calls.append((address, code))
+        return "connected"
+    monkeypatch.setattr(mailbox, "test_connection", probe)
+    application, db = context
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member:
+            await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "mail-schedule@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id))
+            db.commit()
+            path = f"/api/v1/organizations/{org}/mailbox"
+            credentials = {"email": "123@qq.com", "authorization_code": "private-test-code", "version": 0}
+            assert (await member.post(path + "/test", json=credentials)).status_code == 403
+            assert calls == []
+            assert (await owner.post(path + "/test", json=credentials)).json()["ok"]
+            assert not (await owner.get(path)).json()["configured"]
+            invalid = await owner.put(path, json={**credentials, "polling_enabled": True})
+            assert invalid.status_code == 422
+            saved = await owner.put(path, json={**credentials, "polling_enabled": True, "senders": ["Bank@Example.com"], "interval_minutes": 15, "since": "2026-01-01"})
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["senders"] == ["bank@example.com"]
+            assert saved.json()["next_run_at"] is not None
+            assert saved.json()["interval_minutes"] == 15
+            assert (await owner.post(path + "/test", json={"email": "123@qq.com", "version": 1})).json()["ok"]
+            assert calls[-1] == ("123@qq.com", "private-test-code")
+            verified = (await owner.get(path)).json()
+            assert verified["verification_result"] == "connected"
+            assert verified["verified_at"] is not None
+            assert "private-test-code" not in str(verified)
+            assert (await owner.post(path + "/test", json=credentials)).status_code == 409
+            disabled = await owner.put(path, json={"email": "123@qq.com", "version": 1, "polling_enabled": False})
+            assert disabled.json()["next_run_at"] is None
+            assert disabled.json()["senders"] == ["bank@example.com"]
+            assert (await owner.put(path, json={"email": "123@qq.com", "version": 2, "interval_minutes": 1})).status_code == 422
+            stored = db.get(mailbox.MailboxConnection, org)
+            stored.encrypted_code = "invalid-ciphertext"
+            db.commit()
+            fresh = await owner.post(path + "/test", json={"email": "123@qq.com", "version": 2, "authorization_code": "replacement-code"})
+            assert fresh.status_code == 200 and fresh.json()["ok"]
+            assert calls[-1][1] == "replacement-code"
+            assert (await owner.post(path + "/test", json={"email": "123@qq.com", "version": 2})).status_code == 422
+
+    asyncio.run(scenario())
+
+
+def test_mailbox_polling_is_read_only_filtered_encrypted_and_idempotent(context, monkeypatch):
+    from cryptography.fernet import Fernet
+    from datetime import timedelta
+    from app.consumption import mailbox
+    from app.consumption import mailbox_jobs as jobs
+    from app.core.database import utc_now
+
+    monkeypatch.setenv("MAILBOX_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    application, db = context
+    org = None
+    async def setup():
+        nonlocal org
+        async with client(application) as owner:
+            await register(owner)
+            org = await organization(owner)
+            await owner.put(f"/api/v1/organizations/{org}/mailbox", json={"email": "123@qq.com", "authorization_code": "private-test-code", "version": 0, "polling_enabled": True, "senders": ["bank@example.com"], "since": "2026-01-01"})
+    asyncio.run(setup())
+    options = db.get(jobs.MailboxPolling, org)
+    options.next_run_at = utc_now() - timedelta(seconds=1)
+    db.commit()
+    fetched = []
+    class FakeImap:
+        def __init__(self, host, port, ssl_context, timeout):
+            assert host == "imap.qq.com" and port == 993
+            assert ssl_context.check_hostname and timeout == 15
+        def login(self, email, code):
+            assert email == "123@qq.com" and code == "private-test-code"
+        def select(self, folder, readonly):
+            assert folder == "INBOX" and readonly is True
+            return "OK", [b"2"]
+        def response(self, name):
+            assert name == "UIDVALIDITY"
+            return name, [b"77"]
+        def uid(self, command, *args):
+            if command == "search":
+                assert args == (None, "SINCE", "01-Jan-2026", "FROM", "bank@example.com")
+                return "OK", [b"1 2"]
+            uid, fields = args
+            if fields == "(RFC822.SIZE)":
+                return "OK", [b"1 (RFC822.SIZE 160)"]
+            assert fields == "(BODY.PEEK[])"
+            fetched.append(uid)
+            sender = "bank@example.com" if uid == "1" else "bank@example.com.evil.test"
+            return "OK", [(b"BODY[]", f"From: {sender}\r\nSubject: Example statement\r\n\r\nPrivate statement".encode())]
+        def logout(self):
+            pass
+    monkeypatch.setattr(jobs.imaplib, "IMAP4_SSL", FakeImap)
+    factory = lambda: Session(db.bind)
+    jobs.poll_one(org, factory)
+    db.expire_all()
+    messages = db.scalars(select(jobs.MailboxMessage)).all()
+    assert len(messages) == 2
+    pending = next(row for row in messages if row.status == "pending_parse")
+    assert "Private statement" not in pending.encrypted_source
+    assert b"Private statement" in mailbox.cipher().decrypt(pending.encrypted_source.encode())
+    assert next(row for row in messages if row.status == "filtered").encrypted_source == ""
+    assert db.scalar(select(jobs.MailboxPolling)).last_imported == 1
+    assert db.scalar(select(Consumption)) is None
+    options = db.get(jobs.MailboxPolling, org)
+    options.next_run_at = utc_now() - timedelta(seconds=1)
+    db.commit()
+    jobs.poll_one(org, factory)
+    db.expire_all()
+    assert len(db.scalars(select(jobs.MailboxMessage)).all()) == 2
+    assert fetched == ["1", "2"]
+    options = db.get(jobs.MailboxPolling, org)
+    options.next_run_at = utc_now() - timedelta(seconds=1)
+    options.lease_until = utc_now() + timedelta(minutes=5)
+    db.commit()
+    jobs.poll_one(org, factory)
+    assert fetched == ["1", "2"]
+    options.enabled = False
+    options.lease_until = None
+    db.commit()
+    jobs.poll_one(org, factory)
+    assert fetched == ["1", "2"]
+    options.enabled = True
+    db.commit()
+    def timed_out(*args):
+        raise TimeoutError("private server text")
+    monkeypatch.setattr(jobs, "open_mailbox", timed_out)
+    jobs.poll_one(org, factory)
+    db.expire_all()
+    options = db.get(jobs.MailboxPolling, org)
+    assert options.last_result == "timeout"
+    assert options.lease_until is None and options.lease_token is None
+    assert options.next_run_at.replace(tzinfo=ZoneInfo("UTC")) > utc_now()
+    assert len(db.scalars(select(jobs.MailboxMessage)).all()) == 2
+
+
+def test_mailbox_connection_errors_do_not_return_server_secrets(monkeypatch):
+    import imaplib
+    from app.consumption import mailbox_jobs as jobs
+    def failed(*args):
+        raise imaplib.IMAP4.error("server echoed a private password")
+    monkeypatch.setattr(jobs, "open_mailbox", failed)
+    assert jobs.test_connection("123@qq.com", "private-code") == "authentication_failed"
+
+
+def test_mailbox_upgrade_adds_tables_without_replacing_existing_configuration(tmp_path):
+    from app.consumption.mailbox import MailboxConnection
+    from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage
+    from app.identity.models import Organization
+
+    legacy = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    Organization.__table__.create(legacy)
+    MailboxConnection.__table__.create(legacy)
+    with legacy.begin() as connection:
+        connection.execute(Organization.__table__.insert().values(id="legacy-org", name="Existing ledger"))
+        connection.execute(MailboxConnection.__table__.insert().values(
+            organization_id="legacy-org", email="existing@qq.com", encrypted_code="unchanged-ciphertext", version=7))
+    Base.metadata.create_all(legacy)
+    with Session(legacy) as session:
+        saved = session.get(MailboxConnection, "legacy-org")
+        assert saved.email == "existing@qq.com" and saved.version == 7
+        assert saved.encrypted_code == "unchanged-ciphertext"
+        assert session.get(MailboxPolling, "legacy-org") is None
+        assert session.scalar(select(MailboxMessage)) is None
+    legacy.dispose()

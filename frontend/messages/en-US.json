@@ -101,8 +101,8 @@
     "noMatchingTransactions": "No matching transactions",
     "noTransactionsThisYear": "No transactions this year",
     "addATransactionToBeginYouCanAllocateIt": "Add a transaction to begin. You can allocate it to a budget afterwards.",
-    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "Configure your QQ mailbox using Mailbox settings above. Mail sync and CMB statement parsing are still in development.",
-    "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "Mailbox connections are managed by administrators. Mail sync and CMB parsing are still in development.",
+    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "Administrators can test the connection and configure scheduled polling in Mailbox settings above. CMB statement parsing is not yet available.",
+    "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "Mailbox connections and polling are managed by administrators. CMB statement parsing is not yet available.",
     "deleteThisTransaction": "Delete this transaction?",
     "keep": "Keep",
     "confirmDeletion": "Confirm deletion",
@@ -133,7 +133,25 @@
     "settingsAreSavedWithEncryptionConnectionTestingMailSync": "Settings are saved with encryption. Connection testing, mail sync and CMB parsing are not available yet. Saving does not start reading mail.",
     "mailboxSettingsSaved": "Mailbox settings saved.",
     "saving": "Saving…",
-    "saveMailboxSettings": "Save mailbox settings"
+    "saveMailboxSettings": "Save mailbox settings",
+    "pollingSettings": "Scheduled polling",
+    "enablePolling": "Enable scheduled polling",
+    "pollingInterval": "Polling interval (minutes, 5–1440)",
+    "startDate": "Retrieve messages from",
+    "senderFilter": "Sender addresses to process",
+    "senderPlaceholder": "Enter one complete email address per line",
+    "senderHelp": "Separate up to 50 addresses with line breaks, commas or semicolons. Addresses are matched exactly. At least one address is required for scheduled polling.",
+    "pollingHelp": "Polling accesses the inbox in read-only mode and leaves read/unread flags unchanged. Matching messages are deduplicated and stored with encryption for parsing. CMB statement parsing is not yet available; retrieved messages do not create spending records.",
+    "verifiedAt": "Last successful connection test",
+    "lastPull": "Last polling attempt",
+    "nextPull": "Next poll (saved settings)",
+    "lastResult": "Last polling result",
+    "pendingParsing": "Messages awaiting parsing",
+    "notYet": "Not yet",
+    "pollingOff": "Disabled",
+    "messageCount": "{count, plural, one {# message} other {# messages}}",
+    "testConnection": "Test connection",
+    "testingConnection": "Testing connection…"
   },
   "distribution": {
     "projectUnavailable": "Budget item unavailable",
@@ -387,11 +405,24 @@
     "mailboxCodeChanged": "Enter a new authorization code when changing the email address",
     "mailboxCodeInvalid": "Enter a valid mailbox authorization code",
     "mailboxConflict": "Mailbox settings changed. Refresh and try again.",
-    "mailboxChanged": "Mailbox settings changed. Refresh and try again."
+    "mailboxChanged": "Mailbox settings changed. Refresh and try again.",
+    "decryption_failed": "The saved authorization code could not be decrypted. Enter and save it again.",
+    "senderRequired": "Add at least one sender address before enabling scheduled polling."
   },
   "languageName": "English",
   "metadata": {
     "title": "Yusuan · Make room for everyday life",
     "description": "Record actual spending. Plan for what matters."
+  },
+  "mailResults": {
+    "connected": "Connection successful",
+    "unverified": "Connection not verified",
+    "never": "No polling attempts yet",
+    "success": "Polling completed",
+    "authentication_failed": "Mailbox authentication or access failed. Check the authorization code and IMAP settings.",
+    "connection_failed": "Unable to connect to QQ Mail. Check the network and try again.",
+    "timeout": "The connection timed out. Please try again.",
+    "decryption_failed": "The saved authorization code could not be decrypted. Enter and save it again.",
+    "sync_failed": "Message retrieval failed. The next scheduled poll will retry."
   }
 }

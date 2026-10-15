@@ -29,3 +29,16 @@ select:disabled{cursor:default;opacity:.55}
  select option::checkmark{color:var(--primary);margin-left:auto;order:1}
 }
 .mailbox-panel{margin-bottom:24px}.mailbox-panel h3{display:flex;align-items:center;gap:9px}.mailbox-panel .notice{margin-block:20px}
+
+/* Keep native/customizable select text and its disclosure icon vertically centered. */
+select,.organization-switch select{vertical-align:middle}
+@supports (appearance:base-select){
+ select,.organization-switch select{display:inline-flex;align-items:center;justify-content:space-between}
+ select::picker-icon{align-self:center;line-height:1}
+ .toolbar-fields select{height:40px;padding-block:0;line-height:1.4}
+}
+.sidebar .brand-symbol,.auth-card .brand-symbol{flex:0 0 40px;inline-size:40px;block-size:40px;min-inline-size:40px;aspect-ratio:1;border-radius:8px;display:grid;place-items:center;padding:0}
+.brand-symbol svg{width:22px;height:22px;flex-shrink:0}
+.mailbox-panel .sync-settings{padding-block:20px;border-block:1px solid var(--line);margin-block:20px}
+.mailbox-panel .sync-settings h4{margin-bottom:12px}.mailbox-panel .sync-status{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:18px}.sync-status dt{font-size:13px;color:var(--muted)}.sync-status dd{margin:4px 0 0;font-variant-numeric:tabular-nums;font-size:14px}
+.mailbox-panel .form-actions{flex-wrap:wrap}

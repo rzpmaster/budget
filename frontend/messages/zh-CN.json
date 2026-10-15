@@ -101,8 +101,8 @@
     "noMatchingTransactions": "没有找到匹配的消费",
     "noTransactionsThisYear": "这一年还没有消费记录",
     "addATransactionToBeginYouCanAllocateIt": "点击「记一笔」开始。记录后可以在消费分发模块选择预算归属。",
-    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "QQ 邮箱可通过右上角「邮箱配置」设置；邮件同步与招商银行解析仍在开发中。",
-    "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "邮箱连接由管理员配置；邮件同步与招商银行解析仍在开发中。",
+    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "管理员可通过右上角「邮箱配置」验证连接并设置定时拉取；招商银行账单解析尚未接入。",
+    "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "邮箱连接和拉取规则由管理员配置；招商银行账单解析尚未接入。",
     "deleteThisTransaction": "删除这笔消费？",
     "keep": "保留",
     "confirmDeletion": "确认删除",
@@ -133,7 +133,25 @@
     "settingsAreSavedWithEncryptionConnectionTestingMailSync": "当前支持加密保存配置。邮件连接验证、同步和招商银行账单解析尚未实现，保存配置不会开始读取邮件。",
     "mailboxSettingsSaved": "邮箱配置已保存。",
     "saving": "保存中…",
-    "saveMailboxSettings": "保存邮箱配置"
+    "saveMailboxSettings": "保存邮箱配置",
+    "pollingSettings": "定时拉取",
+    "enablePolling": "启用定时拉取",
+    "pollingInterval": "拉取间隔（分钟，5–1440）",
+    "startDate": "首次拉取起始日期",
+    "senderFilter": "需要处理的发件人",
+    "senderPlaceholder": "每行填写一个完整邮箱地址",
+    "senderHelp": "支持换行、英文逗号或分号分隔，最多 50 个地址；精确匹配发件人。启用定时拉取必须至少填写一个地址。",
+    "pollingHelp": "拉取仅以只读方式访问收件箱，不改变邮件已读状态。邮件去重后加密保存并等待解析；招商银行账单解析尚未接入，邮件不会直接计入消费。",
+    "verifiedAt": "最近验证成功时间",
+    "lastPull": "最近拉取时间",
+    "nextPull": "下次拉取时间（按已保存设置）",
+    "lastResult": "最近拉取结果",
+    "pendingParsing": "待解析邮件",
+    "notYet": "暂无",
+    "pollingOff": "未启用",
+    "messageCount": "{count} 封",
+    "testConnection": "验证连接",
+    "testingConnection": "正在验证…"
   },
   "distribution": {
     "projectUnavailable": "项目已不可用",
@@ -387,11 +405,24 @@
     "mailboxCodeChanged": "更换邮箱时必须重新填写授权码",
     "mailboxCodeInvalid": "请填写有效的独立邮箱授权码",
     "mailboxConflict": "邮箱配置已更新，请刷新后重试",
-    "mailboxChanged": "邮箱配置已变化，请刷新后重试"
+    "mailboxChanged": "邮箱配置已变化，请刷新后重试",
+    "decryption_failed": "无法解密已保存的授权码，请重新填写并保存",
+    "senderRequired": "启用定时拉取前请至少配置一个发件人"
   },
   "languageName": "简体中文",
   "metadata": {
     "title": "予算 · 把计划变成日常",
     "description": "独立记录消费，认真安排预算。"
+  },
+  "mailResults": {
+    "connected": "连接验证成功",
+    "unverified": "尚未验证连接",
+    "never": "尚未拉取",
+    "success": "拉取完成",
+    "authentication_failed": "邮箱认证或访问失败，请检查授权码及 IMAP 设置",
+    "connection_failed": "无法连接 QQ 邮箱，请检查网络后重试",
+    "timeout": "连接超时，请稍后重试",
+    "decryption_failed": "无法解密已保存的授权码，请重新填写并保存",
+    "sync_failed": "邮件拉取失败，下次定时任务将重试"
   }
 }

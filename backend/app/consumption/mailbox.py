@@ -1,9 +1,12 @@
 """Organization-scoped QQ mailbox configuration; fetching/parsing is a separate increment."""
 from pathlib import Path
+from datetime import date, timedelta, UTC
+import hmac
+import json
 import os
 import re
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import ForeignKey, String, Text
@@ -14,6 +17,9 @@ from app.core.config import settings
 from app.core.database import Base, get_db
 from app.identity.access import administrator
 from app.identity.models import Membership
+from app.core.database import utc_now
+from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage, test_connection
+from sqlalchemy import func, select, update
 
 
 class MailboxConnection(Base):
@@ -45,6 +51,20 @@ class MailboxInput(BaseModel):
     email: str = Field(max_length=254)
     authorization_code: SecretStr | None = None
     version: int = Field(ge=0)
+    polling_enabled: bool | None = None
+    interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+    senders: list[str] | None = Field(default=None, max_length=50)
+    since: date | None = None
+
+    @field_validator("senders")
+    @classmethod
+    def sender_addresses(cls, value):
+        if value is None:
+            return None
+        addresses = list(dict.fromkeys(address.strip().lower() for address in value))
+        if any(not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}", address) for address in addresses):
+            raise ValueError("发件人须填写完整邮箱地址")
+        return addresses
 
     @field_validator("email")
     @classmethod
@@ -57,24 +77,43 @@ class MailboxInput(BaseModel):
 router = APIRouter(prefix="/api/v1/organizations/{organization_id}/mailbox", tags=["mailbox"])
 
 
-def public(connection: MailboxConnection | None):
+def public(connection: MailboxConnection | None, options=None, pending=0):
+    def timestamp(value):
+        return value.replace(tzinfo=UTC).isoformat() if value else None
     return {"email": connection.email if connection else "", "configured": bool(connection),
             "version": connection.version if connection else 0,
             "host": "imap.qq.com", "port": 993, "tls": True,
-            "status": "configured_unverified" if connection else "not_configured",
-            "sync_available": False}
+            "status": "connected" if options and options.verified_at else "configured_unverified" if connection else "not_configured",
+            "sync_available": True, "parsing_available": False,
+            "polling_enabled": options.enabled if options else False,
+            "interval_minutes": options.interval_minutes if options else 30,
+            "senders": json.loads(options.senders_json) if options else [],
+            "since": options.since if options else utc_now().date() - timedelta(days=90),
+            "verified_at": timestamp(options.verified_at) if options else None,
+            "verification_result": options.verification_result if options else "unverified",
+            "last_run_at": timestamp(options.last_run_at) if options else None,
+            "next_run_at": timestamp(options.next_run_at) if options else None,
+            "last_result": options.last_result if options else "never",
+            "last_imported": options.last_imported if options else 0,
+            "pending_messages": pending}
+
+
+def snapshot(db, organization_id):
+    pending = db.scalar(select(func.count()).select_from(MailboxMessage).where(
+        MailboxMessage.organization_id == organization_id, MailboxMessage.status == "pending_parse",
+    ))
+    return public(db.get(MailboxConnection, organization_id),
+                  db.get(MailboxPolling, organization_id), pending)
 
 
 @router.get("")
 def read_mailbox(actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
-    return public(db.get(MailboxConnection, actor.organization_id))
+    return snapshot(db, actor.organization_id)
 
 
 @router.put("")
 def save_mailbox(payload: MailboxInput, actor: Membership = Depends(administrator),
                  db: Session = Depends(get_db)):
-    from sqlalchemy import update
-
     connection = db.get(MailboxConnection, actor.organization_id)
     code = payload.authorization_code.get_secret_value().strip() if payload.authorization_code else ""
     if code and not 8 <= len(code) <= 256:
@@ -83,6 +122,11 @@ def save_mailbox(payload: MailboxInput, actor: Membership = Depends(administrato
         raise HTTPException(422, "首次配置必须填写邮箱授权码")
     if connection and connection.email != payload.email and not code:
         raise HTTPException(422, "更换邮箱时必须重新填写授权码")
+    options = db.get(MailboxPolling, actor.organization_id)
+    senders = payload.senders if payload.senders is not None else json.loads(options.senders_json) if options else []
+    enabled = payload.polling_enabled if payload.polling_enabled is not None else options.enabled if options else False
+    if enabled and not senders:
+        raise HTTPException(422, "启用定时拉取前请至少配置一个发件人")
     values = {"email": payload.email}
     if code:
         values["encrypted_code"] = cipher().encrypt(code.encode()).decode()
@@ -104,6 +148,57 @@ def save_mailbox(payload: MailboxInput, actor: Membership = Depends(administrato
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, "邮箱配置已更新，请刷新后重试") from None
+    if not options:
+        options = MailboxPolling(organization_id=actor.organization_id,
+                                 since=utc_now().date() - timedelta(days=90))
+        db.add(options)
+    options.enabled = enabled
+    options.senders_json = json.dumps(senders)
+    options.interval_minutes = payload.interval_minutes or options.interval_minutes or 30
+    options.since = payload.since or options.since
+    options.next_run_at = utc_now() + timedelta(minutes=options.interval_minutes) if enabled else None
+    options.lease_until = None
+    options.lease_token = None
+    if code or not connection or connection.email != payload.email:
+        options.verified_at = None
+        options.verification_result = "unverified"
     record(db, actor.organization_id, actor.user_id, actor.organization_id, "mailbox.configure")
     db.commit()
-    return public(db.get(MailboxConnection, actor.organization_id))
+    return snapshot(db, actor.organization_id)
+
+
+@router.post("/test")
+def verify_mailbox(payload: MailboxInput, actor: Membership = Depends(administrator),
+                   db: Session = Depends(get_db)):
+    connection = db.get(MailboxConnection, actor.organization_id)
+    if payload.version != (connection.version if connection else 0):
+        raise HTTPException(409, "邮箱配置已更新，请刷新后重试")
+    supplied = payload.authorization_code.get_secret_value().strip() if payload.authorization_code else ""
+    stored = None
+    if connection:
+        try:
+            stored = cipher().decrypt(connection.encrypted_code.encode()).decode()
+        except (InvalidToken, ValueError):
+            if not supplied:
+                raise HTTPException(422, "decryption_failed") from None
+    code = supplied or (stored if connection and connection.email == payload.email else None)
+    if not code or not 8 <= len(code) <= 256:
+        raise HTTPException(422, "请填写有效的独立邮箱授权码")
+    # Release the read transaction before performing network I/O.
+    db.rollback()
+    outcome = test_connection(payload.email, code)
+    if connection and payload.email == connection.email and stored and hmac.compare_digest(code, stored):
+        protected = db.execute(update(MailboxConnection).where(
+            MailboxConnection.organization_id == actor.organization_id,
+            MailboxConnection.version == payload.version,
+        ).values(version=payload.version))
+        if protected.rowcount == 1:
+            options = db.get(MailboxPolling, actor.organization_id)
+            if not options:
+                options = MailboxPolling(organization_id=actor.organization_id,
+                                         since=utc_now().date() - timedelta(days=90))
+                db.add(options)
+            options.verification_result = outcome
+            options.verified_at = utc_now() if outcome == "connected" else None
+        db.commit()
+    return {"ok": outcome == "connected", "result": outcome}

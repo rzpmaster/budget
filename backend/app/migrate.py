@@ -1,6 +1,7 @@
 """Initialize a fresh database explicitly: python -m app.migrate."""
 from app.consumption.models import Consumption  # noqa: F401
 from app.consumption.mailbox import MailboxConnection  # noqa: F401
+from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage  # noqa: F401
 from app.budget.models import AnnualBudget, BudgetItem, MonthlyAllocation  # noqa: F401
 from app.distribution.models import Distribution  # noqa: F401
 from app.core.audit import AuditEvent  # noqa: F401
