@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy import create_engine, event
 
 from app.core.audit import AuditEvent
+from app.consumption.models import Consumption
 from app.core.database import Base, get_db
 from app.identity.models import Membership, User
 from app.main import create_app
@@ -198,5 +199,53 @@ def test_session_revocation_duplicates_and_origin_validation(context):
             assert (await api.post("/api/v1/auth/login", json=payload)).status_code == 200
             assert (await api.post("/api/v1/organizations", json={"name": "bad"},
                                     headers={"Origin": "https://untrusted.example"})).status_code == 403
+
+    asyncio.run(scenario())
+
+
+def test_frontend_list_filters_use_accounting_year_and_literal_search(context):
+    application, db = context
+
+    async def scenario():
+        async with client(application) as api:
+            await register(api)
+            org_id = await organization(api)
+            path = f"/api/v1/organizations/{org_id}/consumptions"
+            first = await api.post(path, json={"amount": "10", "occurred_on": "2027-01-01",
+                                                "merchant": "商户 100%", "description": "旅行"})
+            assert first.status_code == 201
+            other = await api.post(path, json={"amount": "20", "occurred_on": "2028-01-01",
+                                                "merchant": "其他商户"})
+            assert other.status_code == 201
+            assert len((await api.get(path, params={"year": 2027})).json()) == 1
+            assert len((await api.get(path, params={"search": "%"})).json()) == 1
+            assert len((await api.get(path, params={"year": 2027, "search": "旅行"})).json()) == 1
+            assert (await api.get(path, params={"year": 2028, "search": "旅行"})).json() == []
+            fact = db.get(Consumption, other.json()["id"])
+            fact.accounting_on = date(2027, 12, 1)
+            db.commit()
+            assert len((await api.get(path, params={"year": 2027})).json()) == 2
+
+    asyncio.run(scenario())
+
+
+def test_member_listing_requires_admin_and_is_organization_scoped(context):
+    application, db = context
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member:
+            await register(owner)
+            org_id = await organization(owner)
+            member_id = await register(member, "member@example.test")
+            db.add(Membership(organization_id=org_id, user_id=member_id))
+            db.commit()
+            path = f"/api/v1/organizations/{org_id}/members"
+            assert (await member.get(path)).status_code == 403
+            result = await owner.get(path)
+            assert result.status_code == 200 and len(result.json()) == 2
+            assert set(result.json()[0]) == {"user_id", "email", "role", "consumption_access"}
+            other = await organization(owner, "第二个组织")
+            assert len((await owner.get(f"/api/v1/organizations/{other}/members")).json()) == 1
+            assert (await member.get(f"/api/v1/organizations/{other}/members")).status_code == 403
 
     asyncio.run(scenario())

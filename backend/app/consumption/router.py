@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.consumption.models import Consumption
@@ -34,11 +34,21 @@ def authorize(actor: Membership, item: Consumption) -> None:
 
 @router.get("", response_model=list[ConsumptionRead])
 def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+                            year: int | None = Query(default=None, ge=2000, le=2200),
+                            search: str = Query(default="", max_length=160),
                             actor: Membership = Depends(current_member),
                             db: Session = Depends(get_db)):
-    return db.scalars(select(Consumption).where(
+    query = select(Consumption).where(
         Consumption.organization_id == actor.organization_id, Consumption.deleted_at.is_(None),
-    ).order_by(Consumption.occurred_on.desc(), Consumption.id).offset(offset).limit(limit)).all()
+    )
+    if year is not None:
+        query = query.where(Consumption.accounting_on >= date(year, 1, 1),
+                            Consumption.accounting_on < date(year + 1, 1, 1))
+    if search.strip():
+        query = query.where(or_(Consumption.merchant.contains(search.strip(), autoescape=True),
+                                Consumption.description.contains(search.strip(), autoescape=True)))
+    return db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)
+                       .offset(offset).limit(limit)).all()
 
 
 @router.post("", response_model=ConsumptionRead, status_code=201)

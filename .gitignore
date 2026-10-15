@@ -9,5 +9,6 @@ __pycache__/
 *.db-wal
 node_modules/
 .next/
+*.tsbuildinfo
 coverage/
 *.log

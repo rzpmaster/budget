@@ -1,0 +1,28 @@
+"use client";
+import { useEffect, useState } from "react";
+import { api } from "./api";
+
+export function useLoad<T>(path: string, revision = 0) {
+  const key = `${path}:${revision}`;
+  const [result, setResult] = useState<{key: string; data?: T; error?: string}>({key: ""});
+  useEffect(() => {
+    const controller = new AbortController();
+    api<T>(path, { signal: controller.signal }).then(data => setResult({ key, data })).catch(error => {
+      if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : "连接失败" });
+    });
+    return () => controller.abort();
+  }, [path, key]);
+  return { data: result.key === key ? result.data : undefined, error: result.key === key ? result.error : undefined, loading: result.key !== key };
+}
+
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await action(); } catch (error) { setError(error instanceof Error ? error.message : "操作失败"); }
+    finally { setBusy(false); }
+  }
+  return { busy, error, run, clear: () => setError("") };
+}

@@ -124,6 +124,15 @@ class AccessInput(BaseModel):
     consumption_access: Literal["read_only", "edit"]
 
 
+@router.get("/organizations/{organization_id}/members")
+def members(actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    rows = db.execute(select(Membership, User.email).join(
+        User, User.id == Membership.user_id,
+    ).where(Membership.organization_id == actor.organization_id).order_by(User.email)).all()
+    return [{"user_id": member.user_id, "email": email, "role": member.role,
+             "consumption_access": member.consumption_access} for member, email in rows]
+
+
 @router.put("/organizations/{organization_id}/members/{user_id}/consumption-access")
 def set_access(user_id: str, payload: AccessInput,
                      actor: Membership = Depends(administrator), db: Session = Depends(get_db)):

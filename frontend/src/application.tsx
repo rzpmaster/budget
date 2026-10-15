@@ -1,0 +1,43 @@
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowDownUp, BarChart3, BookOpen, ChevronLeft, ChevronRight, Layers3, LogOut, Plus, Receipt, Settings, Users } from "lucide-react";
+import { Auth } from "@/modules/identity/auth";
+import { IdentityView } from "@/modules/identity/view";
+import { ConsumptionView } from "@/modules/consumption/view";
+import { BudgetView } from "@/modules/budget/view";
+import { DistributionView } from "@/modules/distribution/view";
+import { AnalysisView } from "@/modules/analysis/view";
+import { Preferences, usePreferences } from "@/shared/preferences";
+import { Workspace, type Tab } from "@/shared/context";
+import { useAction, useLoad } from "@/shared/hooks";
+import { ErrorNotice, Loading, Modal } from "@/shared/ui";
+import { write } from "@/shared/api";
+import type { Organization, User } from "@/shared/types";
+
+const navigation = [{id: "analysis", icon: BarChart3, number: "01"}, {id: "consumption", icon: Receipt, number: "02"}, {id: "budget", icon: BookOpen, number: "03"}, {id: "distribution", icon: ArrowDownUp, number: "04"}, {id: "identity", icon: Users, number: "05"}] as const;
+export function Application() { return <Preferences><Auth>{(user, logout) => <SignedIn key={user.id} user={user} logout={logout}/>}</Auth></Preferences>; }
+
+function SignedIn({user, logout}: {user: User; logout: () => void}) {
+  const [organizationRevision, setOrganizationRevision] = useState(0);
+  const organizations = useLoad<Organization[]>("/organizations", organizationRevision);
+  const [selectedId, setSelectedId] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [tab, setTab] = useState<Tab>("analysis");
+  const [year, setYear] = useState(new Date().getFullYear());
+  const [revision, setRevision] = useState(0);
+  const action = useAction();
+  const { t } = usePreferences();
+  const organization = organizations.data?.find(item => item.id === selectedId) ?? organizations.data?.[0];
+  const signOut = () => void action.run(async () => { await write("/auth/logout", "POST"); logout(); });
+  const createForm = <form onSubmit={event => { event.preventDefault(); const name = new FormData(event.currentTarget).get("name"); void action.run(async () => { const created = await write<Organization>("/organizations", "POST", {name}); setSelectedId(created.id); setOrganizationRevision(value => value + 1); setCreating(false); }); }}><label>家庭或组织名称<input name="name" required maxLength={120} placeholder="例如：我们的家" autoFocus/></label><p className="muted">你将成为这个组织的管理员。预算和消费按组织独立保存。</p><ErrorNotice error={action.error}/><button className="primary wide" disabled={action.busy}>{action.busy ? "创建中…" : "创建账本"}<Plus size={17}/></button></form>;
+  if (organizations.loading) return <main className="auth-screen"><Loading/></main>;
+  if (organizations.error) return <main className="auth-screen"><section className="auth-card"><ErrorNotice error={organizations.error}/><button onClick={() => setOrganizationRevision(value => value + 1)}>重试</button><button onClick={signOut}>退出登录</button></section></main>;
+  if (!organization) return <main className="auth-screen"><section className="auth-card"><p className="eyebrow">YOUR FIRST SHARED SPACE</p><h1>给生活，建一本账。</h1>{createForm}<button className="text-button" onClick={signOut}>退出登录</button></section></main>;
+  return <Workspace.Provider value={{organization, user, year, setYear, revision, refresh: () => setRevision(value => value + 1), navigate: setTab}}><div className="app-shell"><aside className="sidebar"><Link className="brand" href="/" aria-label="予算首页"><span className="brand-symbol"><Layers3 size={21}/></span><div><b>予算</b><small>MAKE ROOM FOR LIFE</small></div></Link><div className="organization-switch"><span className="eyebrow">CURRENT LEDGER</span><select aria-label="切换组织" value={organization.id} onChange={event => { setSelectedId(event.target.value); setTab("analysis"); }} >{organizations.data?.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select><button className="text-button" onClick={() => { action.clear(); setCreating(true); }}><Plus size={14}/>新建账本</button></div><nav aria-label="模块导航">{navigation.map(item => <button key={item.id} className={`nav-link ${tab === item.id ? "active" : ""}`} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><item.icon size={18}/><span>{t(item.id)}</span><small>{item.number}</small></button>)}</nav><div className="sidebar-foot"><button className={`nav-link ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}><Settings size={18}/><span>{t("settings")}</span></button><div className="account"><span className="avatar">{user.email[0].toUpperCase()}</span><div><b>{user.email.split("@")[0]}</b><small>{organization.role === "admin" ? "组织管理员" : "组织成员"}</small></div><button className="icon-button" onClick={signOut} disabled={action.busy} aria-label={t("logout")}><LogOut size={17}/></button></div></div></aside><div className="workspace"><header className="workspace-header"><div><span className="eyebrow">A YEAR, WELL CONSIDERED / {year}</span><h1>{t(tab)}</h1></div>{tab !== "settings" && tab !== "identity" && <div className="year-switch"><button disabled={year <= 2000} aria-label="上一年" onClick={() => setYear(year - 1)}><ChevronLeft size={17}/></button><strong>{year}</strong><button disabled={year >= 2200} aria-label="下一年" onClick={() => setYear(year + 1)}><ChevronRight size={17}/></button></div>}</header><main className="content" key={`${organization.id}:${year}:${tab}`}><ErrorNotice error={action.error}/>{tab === "analysis" ? <AnalysisView/> : tab === "consumption" ? <ConsumptionView/> : tab === "budget" ? <BudgetView/> : tab === "distribution" ? <DistributionView/> : tab === "identity" ? <IdentityView/> : <PreferenceView/>}</main><footer className="workspace-footer"><span>予算 / 一点安排，更多从容。</span><span>{organization.name} · {organization.currency}</span></footer></div></div>{creating && <Modal title="创建一个新账本" onClose={() => setCreating(false)} busy={action.busy}>{createForm}</Modal>}</Workspace.Provider>;
+}
+
+function PreferenceView() {
+  const {language, theme, setLanguage, setTheme, t} = usePreferences();
+  return <><div className="section-intro"><p>PERSONAL PREFERENCES</p><h2>{t("settings")}</h2><span>{t("local")}</span></div><section className="panel preference-panel"><h3>{t("theme")}</h3><div className="choice-grid">{(["light", "dark", "system"] as const).map(value => <button key={value} aria-pressed={theme === value} className={theme === value ? "chosen" : ""} onClick={() => setTheme(value)}><span className={`theme-preview ${value}`}/><b>{t(value)}</b></button>)}</div><h3>{t("language")}</h3><div className="segmented"><button aria-pressed={language === "zh-CN"} onClick={() => setLanguage("zh-CN")}>简体中文</button><button aria-pressed={language === "ja-JP"} onClick={() => setLanguage("ja-JP")}>日本語</button></div><p className="muted">首版翻译覆盖导航与偏好设置，业务页面暂以中文显示。</p></section></>;
+}
