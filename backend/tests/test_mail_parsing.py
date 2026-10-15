@@ -97,10 +97,19 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             db.expire_all()
             statements = (await owner.get(path + "/statements")).json()
             assert len(statements) == 1 and statements[0]["parser_version"] == "1.0.0"
+            assert statements[0]["total"] == 4 and statements[0]["pending"] == 3
+            assert statements[0]["non_consumption"] == 1 and statements[0]["card_tails"] == ["1234"]
+            assert statements[0]["start_date"] == "2026-12-30"
+            summary = (await owner.get(path + "/review-summary")).json()
+            assert summary["pending"] == 3 and summary["non_consumption"] == 1
+            assert (await member.get(path + "/review-summary")).status_code == 403
             statement_id = statements[0]["id"]
             assert (await stranger.get(f"/api/v1/organizations/{other_org}/mailbox/statements/{statement_id}/transactions")).status_code == 404
             rows = (await owner.get(path + f"/statements/{statement_id}/transactions")).json()
             assert len(rows) == 4 and rows[2]["status"] == "non_consumption"
+            pending_rows = (await owner.get(path + f"/statements/{statement_id}/transactions?status=pending&limit=2&offset=1")).json()
+            assert len(pending_rows) == 2 and all(row["status"] == "pending" for row in pending_rows)
+            assert pending_rows[0]["id"] == rows[1]["id"]
             assert all(row["account_id"] == account_id for row in rows)
             assert db.scalar(select(func.count()).select_from(Consumption)) == 0
             assert (await owner.post(path + "/parse")).json()["queued"] == 0

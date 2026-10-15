@@ -46,7 +46,7 @@ function MailboxForm({mailbox, path, saved, onSaved}: {mailbox: Mailbox; path: s
   useEffect(() => {
     if (!status.queued && !status.running) return;
     let active = true;
-    const timer = setInterval(() => {void api<Mailbox>(path).then(value => {if (active) setStatus(value);}).catch(() => {});}, 3000);
+    const timer = setInterval(() => {void api<Mailbox>(path).then(value => {if (active) {setStatus(value); if (!value.queued && !value.running) window.dispatchEvent(new Event("budget:mail-updated"));}}).catch(() => {});}, 3000);
     return () => {active = false; clearInterval(timer);};
   }, [path, status.queued, status.running]);
   const resultLabel = (result: string) => resultText.has(result as keyof typeof catalogs["zh-CN"]["mailResults"]) ? resultText(result as keyof typeof catalogs["zh-CN"]["mailResults"]) : resultText("connection_failed");

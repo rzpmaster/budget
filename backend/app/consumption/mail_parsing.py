@@ -7,7 +7,7 @@ from decimal import Decimal
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, select, update
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.consumption.mailbox_jobs import MailboxMessage
@@ -161,10 +161,46 @@ def transaction_view(row):
 @router.get("/statements")
 def list_statements(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                     actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
-    return [{"id": row.id, "message_id": row.message_id, "parser": row.parser,
-             "parser_version": row.parser_version, "reason": row.reason, "parsed_at": row.parsed_at}
-            for row in db.scalars(select(MailStatement).where(MailStatement.organization_id == actor.organization_id)
-                                  .order_by(MailStatement.parsed_at.desc(), MailStatement.id).offset(offset).limit(limit))]
+    statements = list(db.scalars(select(MailStatement).where(MailStatement.organization_id == actor.organization_id)
+                                  .order_by(MailStatement.parsed_at.desc(), MailStatement.id).offset(offset).limit(limit)))
+    details = {}
+    for transaction in db.scalars(select(StatementTransaction).where(
+        StatementTransaction.organization_id == actor.organization_id,
+        StatementTransaction.statement_id.in_([row.id for row in statements]),
+    )):
+        info = details.setdefault(transaction.statement_id, {"total": 0, "pending": 0, "confirmed": 0,
+            "ignored": 0, "non_consumption": 0, "dates": [], "tails": set()})
+        info["total"] += 1
+        info[transaction.status] += 1
+        candidate = json.loads(transaction.candidate_json)
+        if candidate.get("occurred_on"):
+            info["dates"].append(candidate["occurred_on"])
+        if candidate.get("card_tail"):
+            info["tails"].add(candidate["card_tail"])
+    result = []
+    for row in statements:
+        info = details.get(row.id, {"total": 0, "pending": 0, "confirmed": 0, "ignored": 0,
+                                   "non_consumption": 0, "dates": [], "tails": set()})
+        dates, tails = info.pop("dates"), info.pop("tails")
+        result.append({"id": row.id, "message_id": row.message_id, "parser": row.parser,
+            "parser_version": row.parser_version, "reason": row.reason, "parsed_at": row.parsed_at,
+            **info, "start_date": min(dates) if dates else None, "end_date": max(dates) if dates else None,
+            "card_tails": sorted(tails)})
+    return result
+
+
+@router.get("/review-summary")
+def review_summary(actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
+    counts = dict(db.execute(select(StatementTransaction.status, func.count()).where(
+        StatementTransaction.organization_id == actor.organization_id,
+    ).group_by(StatementTransaction.status)).all())
+    messages = dict(db.execute(select(MailboxMessage.status, func.count()).where(
+        MailboxMessage.organization_id == actor.organization_id,
+    ).group_by(MailboxMessage.status)).all())
+    return {"pending": counts.get("pending", 0), "confirmed": counts.get("confirmed", 0),
+        "non_consumption": counts.get("non_consumption", 0), "ignored": counts.get("ignored", 0),
+        "unsupported": messages.get("unsupported", 0),
+        "processing": sum(messages.get(state, 0) for state in ("pending_parse", "parse_queued", "parsing"))}
 
 
 @router.get("/messages")
@@ -181,13 +217,17 @@ def list_messages(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=
 
 @router.get("/statements/{statement_id}/transactions")
 def list_transactions(statement_id: str, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
+                      status: str | None = Query(None, pattern=r"^(pending|confirmed|ignored|non_consumption)$"),
                       actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
     statement = db.get(MailStatement, statement_id)
     if not statement or statement.organization_id != actor.organization_id:
         raise HTTPException(404, "statement_not_found")
-    return [transaction_view(row) for row in db.scalars(select(StatementTransaction).where(
+    query = select(StatementTransaction).where(
         StatementTransaction.statement_id == statement_id,
-    ).order_by(StatementTransaction.position).offset(offset).limit(limit))]
+    )
+    if status:
+        query = query.where(StatementTransaction.status == status)
+    return [transaction_view(row) for row in db.scalars(query.order_by(StatementTransaction.position).offset(offset).limit(limit))]
 
 
 class AccountInput(BaseModel):

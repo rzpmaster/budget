@@ -18,7 +18,7 @@
 
 邮箱配置及定时任务使用 `mailbox_connections`、`mailbox_polling`、`mailbox_schedules` 和 `mailbox_messages` 表，升级后运行 `python -m app.migrate` 或重新运行后端启动脚本。加密密钥可由 `MAILBOX_ENCRYPTION_KEY` 提供（Fernet 格式）；未配置时首次保存自动生成 `backend/.mailbox.key`。备份邮箱配置须同时保留此密钥，丢失后需重新填写授权码；密钥文件已排除 Git。
 
-规则及 AI 自动分发和邀请邮件尚未实现。邮件解析与逐笔审核已提供 API，审核页面仍待接入；跨年度退款可通过审核接口明确指定核算日期，分析按独立核算日期计算。定档后的结构迁移仍未开放，避免绕过已有消费保护；当前增量尚非完整 MVP。
+规则及 AI 自动分发和邀请邮件尚未实现。邮件解析与逐笔审核已接入「消费记录 → 邮件解析与审核」；跨年度退款可通过审核接口明确指定核算日期，分析按独立核算日期计算。定档后的结构迁移仍未开放，避免绕过已有消费保护；当前增量尚非完整 MVP。
 
 预算金额支持 CNY、USD、JPY、HKD、EUR；按币种最小货币单位校验，平均分配使用整数货币单位处理尾差。集成测试使用 SQLite，尚未完成 PostgreSQL 环境验证。
 
@@ -144,3 +144,5 @@ Copy-Item .env.example .env
 审核示例：`{"version":1,"action":"confirm","account_id":"账户 ID"}`；允许同时修正 occurred_on、amount、currency、kind、merchant。退款须额外提供 accounting_on，保留 occurred_on 为实际到账日；例如回溯原消费月份时填写原消费日期。疑似重复须明确传入 accept_duplicate=true。忽略使用 `{"version":1,"action":"ignore"}`。还款标记为 non_consumption，不能确认成消费。未匹配账户、金额/日期异常的条目保持 pending，不参与统计。
 
 每次拉取后自动解析；后台也处理既有缓存。解析不进行预算归类。支持 CMB HTML 账单的 MIME/GB18030、独立表格明细、跨年 MMDD 日期、人民币/美元金额、本期分期条目。其他机构、单笔通知和附件布局暂不猜测，返回 unsupported_bank、transaction_table_missing 或 unsupported_attachment 等原因。解析器版本 1.0.0 处于人工观察期，不自动入账。测试包含按实际邮件表格结构制作的纯合成样例，仓库不保存真实邮件和个人交易。
+
+管理员在消费记录页直接查看解析汇总、来源账单及分页明细，可按待审核、已确认、忽略或排除还款筛选。审核窗口允许修改字段、选择或创建账户、填写退款核算日期并显式确认疑似重复；确认成功会刷新消费统计和对应核算年度。忽略前显示确认窗口，处理记录保留。
