@@ -90,3 +90,9 @@ Copy-Item .env.example .env
 此前已初始化数据库时，再运行 `python -m app.migrate` 创建新增预算及分发表，不会删除现有账号或消费表。
 
 测试：在 `backend` 执行 `python -m pytest -q -p no:cacheprovider`。
+
+## VS Code 环境
+
+使用 VS Code 打开项目根目录，工作区默认解释器指向 `backend/.venv`，新终端自动激活该环境；测试发现和执行目录设为 `backend`。所需 Python、Pylance 和 Python Environments 扩展已在工作区推荐。
+
+首次使用先创建并安装虚拟环境，可运行 `scripts/start.ps1 -Install`。如果此工作区此前已经选择过其他解释器，执行一次 `Python: Select Interpreter`，选择 `backend/.venv/Scripts/python.exe`，然后关闭旧终端并新建终端；后续会记住选择。
