@@ -116,7 +116,10 @@
     "cancel": "Cancel",
     "saving": "Saving…",
     "saveTransaction": "Save transaction",
-    "deleteTransactionExplanation": "Delete this {type} of {amount}? It will be excluded from spending totals. Audit history is retained, and an administrator can restore the transaction."
+    "deleteTransactionExplanation": "Delete this {type} of {amount}? It will be excluded from spending totals. Audit history is retained, and an administrator can restore the transaction.",
+    "fullyRefunded": "Fully refunded ({amount} refunded)",
+    "partiallyRefunded": "Partially refunded ({amount} refunded)",
+    "originalAmount": "Original amount: {amount}"
   },
   "mailbox": {
     "reloadMailboxSettings": "Reload mailbox settings",
@@ -430,7 +433,12 @@
     "refund_accounting_required": "Select an accounting date for the refund.",
     "invalid_accounting_date": "The accounting date for an expense must match its transaction date.",
     "possible_duplicate": "A possible duplicate was detected. If this is a separate transaction, select the duplicate acknowledgment and try again.",
-    "transaction_already_reviewed": "This transaction has already been reviewed. Close this window and refresh the results."
+    "transaction_already_reviewed": "This transaction has already been reviewed. Close this window and refresh the results.",
+    "original_consumption_required": "Select an active original expense in the same currency.",
+    "refund_before_expense": "The refund date cannot precede the original expense.",
+    "refund_exceeds_remaining": "The refund exceeds the remaining refundable amount.",
+    "linked_refund_read_only": "Expenses with linked refunds retain their original facts and cannot be edited or deleted directly.",
+    "refund_distribution_follows_original": "Refund allocations follow the original expense. Change the original allocation instead."
   },
   "languageName": "English",
   "metadata": {
@@ -450,7 +458,7 @@
   },
   "mailReview": {
     "title": "Statement review",
-    "intro": "Review individual transactions by source statement. Only confirmed expenses and refunds count toward spending; repayments are excluded.",
+    "intro": "Expenses are recorded automatically. Review refunds and link them to the original expense. Repayments are ignored; exceptions and possible duplicates need attention.",
     "refresh": "Refresh results",
     "parseCached": "Parse queued messages",
     "pending": "Awaiting review",
@@ -497,7 +505,7 @@
     "ignoreHelp": "No spending record will be created. The source statement and review history will be retained.",
     "cancel": "Cancel",
     "reviewTitle": "Review statement transaction",
-    "confirmHelp": "Check the amount, date and account. Confirmation creates a spending record without allocating it to a budget.",
+    "confirmHelp": "Link a refund to its original expense to offset its amount and budget item. Fully refunded expenses remain visible with a label. No credit card account is required.",
     "addAccount": "Add credit card account",
     "accountName": "Account name",
     "cardTail": "Last four card digits",
@@ -510,7 +518,12 @@
     "chooseAccount": "Select an account",
     "acceptDuplicate": "Confirm this is a separate transaction even if a possible duplicate is detected",
     "confirm": "Confirm and record",
-    "saving": "Saving…"
+    "saving": "Saving…",
+    "searchOriginal": "Search original expenses by merchant or description",
+    "search": "Search",
+    "originalExpense": "Original expense",
+    "chooseOriginal": "Select the expense being refunded",
+    "refundTarget": "Remaining refundable amount: {amount}. Offsets the original accounting date {date} and its budget item."
   },
   "mailReviewReasons": {
     "review_required": "Manual review required",
@@ -525,8 +538,9 @@
     "unknown_currency": "Confirm the currency",
     "ambiguous_date": "Confirm the date",
     "account_required": "Select a credit card account",
-    "refund_accounting_required": "Select an accounting date for this refund",
+    "refund_accounting_required": "Link this refund to its original expense",
     "possible_duplicate": "Possible duplicate; verify before confirming",
-    "unknown": "Manual attention required"
+    "unknown": "Manual attention required",
+    "original_consumption_required": "Link this refund to its original expense"
   }
 }

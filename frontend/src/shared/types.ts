@@ -1,7 +1,7 @@
 export interface User { id: string; email: string }
 export interface Organization { id: string; name: string; currency: string; timezone: string; role: "admin" | "member"; consumption_access: "read_only" | "edit" }
 export interface Member { user_id: string; email: string; role: string; consumption_access: "read_only" | "edit" }
-export interface Consumption { id: string; created_by: string; occurred_on: string; accounting_on: string; amount: string; currency: string; kind: "expense" | "refund"; merchant: string; description: string; status: string; source: string; version: number }
+export interface Consumption { id: string; created_by: string; occurred_on: string; accounting_on: string; amount: string; currency: string; kind: "expense" | "refund"; merchant: string; description: string; status: string; source: string; version: number; refunded_amount?: string; net_amount?: string | null; refund_status?: "none" | "partial" | "full" }
 export interface Allocation { month: number; amount: string }
 export interface BudgetItem { id: string; parent_id: string | null; name: string; amount: string | null; effective_amount: string | null; color: string; icon: string; description: string; active: boolean; sort_order: number; allocations: Allocation[] }
 export interface Budget { id: string; year: number; name: string; currency: string; description: string; status: "draft" | "locked"; version: number; locked_at: string | null; total: string | null; items: BudgetItem[] }

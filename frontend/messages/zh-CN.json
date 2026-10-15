@@ -116,7 +116,10 @@
     "cancel": "取消",
     "saving": "保存中…",
     "saveTransaction": "保存记录",
-    "deleteTransactionExplanation": "将移除这笔 {amount} 的{type}，不再参与统计。历史审计保留，仅管理员可恢复。"
+    "deleteTransactionExplanation": "将移除这笔 {amount} 的{type}，不再参与统计。历史审计保留，仅管理员可恢复。",
+    "fullyRefunded": "已全额退款（累计退款 {amount}）",
+    "partiallyRefunded": "已部分退款（累计退款 {amount}）",
+    "originalAmount": "原金额：{amount}"
   },
   "mailbox": {
     "reloadMailboxSettings": "重新读取邮箱配置",
@@ -430,7 +433,12 @@
     "refund_accounting_required": "请选择退款核算日期",
     "invalid_accounting_date": "普通消费的核算日期必须等于实际发生日期",
     "possible_duplicate": "发现疑似重复交易。如确认是独立交易，请勾选重复确认选项后重试",
-    "transaction_already_reviewed": "该明细已被处理，请关闭窗口并刷新结果"
+    "transaction_already_reviewed": "该明细已被处理，请关闭窗口并刷新结果",
+    "original_consumption_required": "请选择有效、同币种的原消费",
+    "refund_before_expense": "退款到账日期不能早于原消费日期",
+    "refund_exceeds_remaining": "退款超过原消费剩余可退金额",
+    "linked_refund_read_only": "已关联退款的消费需保留原始金额和日期，暂不支持直接修改或删除",
+    "refund_distribution_follows_original": "退款预算归属跟随原消费，请修改原消费归属"
   },
   "languageName": "简体中文",
   "metadata": {
@@ -450,7 +458,7 @@
   },
   "mailReview": {
     "title": "邮件解析与审核",
-    "intro": "按来源账单逐笔核对。只有确认后的消费和退款才参与统计，还款已排除。",
+    "intro": "普通消费自动入账，退款需关联原消费后确认，还款自动忽略。异常或疑似重复明细保留待处理。",
     "refresh": "刷新结果",
     "parseCached": "解析待处理邮件",
     "pending": "待审核",
@@ -497,7 +505,7 @@
     "ignoreHelp": "忽略后不生成消费记录，仍保留账单来源和处理记录。",
     "cancel": "取消",
     "reviewTitle": "确认账单明细",
-    "confirmHelp": "核对金额、日期和账户后确认。确认会生成一笔实际消费，不会自动分配预算。",
+    "confirmHelp": "退款须选择原消费，确认后抵扣原消费金额及其预算项目。全额退款保留原消费并标记；不需要信用卡账户。",
     "addAccount": "新建信用卡账户",
     "accountName": "账户名称",
     "cardTail": "卡号末四位",
@@ -510,7 +518,12 @@
     "chooseAccount": "请选择账户",
     "acceptDuplicate": "即使提示疑似重复，也确认这是独立的一笔交易",
     "confirm": "确认并计入消费",
-    "saving": "保存中…"
+    "saving": "保存中…",
+    "searchOriginal": "搜索原消费商户或摘要",
+    "search": "搜索",
+    "originalExpense": "原消费",
+    "chooseOriginal": "请选择退款对应的原消费",
+    "refundTarget": "剩余可退：{amount}；抵扣原核算日期 {date} 及其预算项目。"
   },
   "mailReviewReasons": {
     "review_required": "需要人工审核",
@@ -525,8 +538,9 @@
     "unknown_currency": "币种需要确认",
     "ambiguous_date": "日期需要确认",
     "account_required": "需要选择信用卡账户",
-    "refund_accounting_required": "退款需要选择核算日期",
+    "refund_accounting_required": "需要确认退款对应的原消费",
     "possible_duplicate": "疑似重复，请核对后确认",
-    "unknown": "需要人工处理"
+    "unknown": "需要人工处理",
+    "original_consumption_required": "需要确认退款对应的原消费"
   }
 }

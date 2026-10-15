@@ -7,12 +7,12 @@ import {useAction, useLoad} from "@/shared/hooks";
 import {write} from "@/shared/api";
 import {Empty, ErrorNotice, Loading, Modal, Pager} from "@/shared/ui";
 import {useMoney} from "@/i18n/money";
+import type {Consumption} from "@/shared/types";
 import {catalogs} from "@/i18n/catalogs";
 
 type State = "pending" | "confirmed" | "ignored" | "non_consumption";
 interface Summary {pending: number; confirmed: number; ignored: number; non_consumption: number; unsupported: number; processing: number}
 interface Statement {id: string; message_id: string; parser: string; parser_version: string; reason: string; parsed_at: string; total: number; pending: number; confirmed: number; ignored: number; non_consumption: number; start_date: string | null; end_date: string | null; card_tails: string[]}
-interface Account {id: string; name: string; currency: string; card_tail: string; enabled: boolean}
 interface Transaction {id: string; statement_id: string; version: number; status: State; account_id: string | null; consumption_id: string | null; candidate: {occurred_on?: string | null; posted_on?: string | null; amount?: string | null; currency?: string | null; kind?: string; merchant?: string; card_tail?: string | null; issues: string[]}}
 const currencies = ["CNY", "USD", "JPY", "HKD", "EUR"];
 
@@ -31,7 +31,7 @@ function ReviewPanel() {
   const summary = useLoad<Summary>(`${base}/review-summary`, revision + local);
   const statements = useLoad<Statement[]>(`${base}/statements?offset=${offset}&limit=30`, revision + local);
   const action = useAction();
-  const reload = () => setLocal(value => value + 1);
+  const reload = () => window.dispatchEvent(new Event("budget:mail-updated"));
   useEffect(() => {
     const update = () => setLocal(value => value + 1);
     window.addEventListener("budget:mail-updated", update);
@@ -39,7 +39,7 @@ function ReviewPanel() {
   }, []);
   useEffect(() => {
     if (!summary.data?.processing) return;
-    const timer = setInterval(() => setLocal(value => value + 1), 3000);
+    const timer = setInterval(() => window.dispatchEvent(new Event("budget:mail-updated")), 3000);
     return () => clearInterval(timer);
   }, [summary.data?.processing]);
   const current = statements.data?.find(value => value.id === selected) ?? statements.data?.find(value => value.total > 0) ?? statements.data?.[0];
@@ -78,7 +78,7 @@ function StatementDetails({statement, base, revision, onChanged}: {statement: St
   const count = filter === "all" ? statement.total : statement[filter];
   return <div className="statement-detail"><div className="section-heading"><div><h4>{text("details")}</h4><p>{text("parsedAt", {date: format.dateTime(new Date(statement.parsed_at.endsWith("Z") || /[+-]\d\d:\d\d$/.test(statement.parsed_at) ? statement.parsed_at : `${statement.parsed_at}Z`), {dateStyle: "medium", timeStyle: "short", timeZone: organization.timezone})})}</p><small className="muted">{text("source", {id: statement.message_id, version: statement.parser_version})}</small></div><label>{text("filter")}<select value={filter} onChange={event => {setFilter(event.target.value as State | "all"); setOffset(0);}}>{(["pending", "all", "confirmed", "ignored", "non_consumption"] as const).map(value => <option key={value} value={value}>{text(value)}</option>)}</select></label></div>
     {!statement.total ? <div className="notice"><Reason reason={statement.reason}/><p>{text("unsupportedHelp")}</p></div> : <>
-      <ErrorNotice error={rows.error}/>{rows.loading ? <Loading/> : rows.data?.length ? <><div className="table-scroll"><table><thead><tr>{(["date", "merchant", "type", "amount", "card", "status", "actions"] as const).map(key => <th key={key}>{text(key)}</th>)}</tr></thead><tbody>{rows.data.map(row => <tr key={row.id}><td className="date-cell">{row.candidate.occurred_on ?? text("missing")}<small>{row.candidate.posted_on && text("posted", {date: row.candidate.posted_on})}</small></td><td><b>{row.candidate.merchant || text("missing")}</b>{row.candidate.issues.filter(issue => issue !== "account_required" || !row.account_id).map(issue => <small className="review-issue" key={issue}><Reason reason={issue}/></small>)}</td><td>{text(row.candidate.kind === "refund" ? "refund" : row.candidate.kind === "repayment" ? "repayment" : row.candidate.kind === "expense" ? "expense" : "unknownType")}</td><td className="numeric amount">{row.candidate.amount && row.candidate.currency ? money(row.candidate.amount, row.candidate.currency) : text("missing")}</td><td>{row.candidate.card_tail ? `•••• ${row.candidate.card_tail}` : text("missing")}</td><td><span className={`pill ${row.status === "confirmed" ? "green" : ""}`}>{text(row.status)}</span></td><td>{row.status === "pending" ? <div className="button-row"><button onClick={() => setReviewing(row)}>{text("review")}</button><button onClick={() => {action.clear(); setIgnoring(row);}}>{text("ignore")}</button></div> : <span className="muted">{row.status === "non_consumption" ? text("excluded") : text("processed")}</span>}</td></tr>)}</tbody></table></div><Pager offset={offset} count={rows.data.length} total={count} onChange={setOffset}/></> : !rows.error && <><Empty title={text("noRows")}/>{offset > 0 && <Pager offset={offset} count={0} total={count} onChange={setOffset}/>}</>}
+      <ErrorNotice error={rows.error}/>{rows.loading ? <Loading/> : rows.data?.length ? <><div className="table-scroll"><table><thead><tr>{(["date", "merchant", "type", "amount", "card", "status", "actions"] as const).map(key => <th key={key}>{text(key)}</th>)}</tr></thead><tbody>{rows.data.map(row => <tr key={row.id}><td className="date-cell">{row.candidate.occurred_on ?? text("missing")}<small>{row.candidate.posted_on && text("posted", {date: row.candidate.posted_on})}</small></td><td><b>{row.candidate.merchant || text("missing")}</b>{row.candidate.issues.filter(issue => issue !== "account_required").map(issue => <small className="review-issue" key={issue}><Reason reason={issue}/></small>)}</td><td>{text(row.candidate.kind === "refund" ? "refund" : row.candidate.kind === "repayment" ? "repayment" : row.candidate.kind === "expense" ? "expense" : "unknownType")}</td><td className="numeric amount">{row.candidate.amount && row.candidate.currency ? money(row.candidate.amount, row.candidate.currency) : text("missing")}</td><td>{row.candidate.card_tail ? `•••• ${row.candidate.card_tail}` : text("missing")}</td><td><span className={`pill ${row.status === "confirmed" ? "green" : ""}`}>{text(row.status)}</span></td><td>{row.status === "pending" ? <div className="button-row"><button onClick={() => setReviewing(row)}>{text("review")}</button><button onClick={() => {action.clear(); setIgnoring(row);}}>{text("ignore")}</button></div> : <span className="muted">{row.status === "non_consumption" ? text("excluded") : text("processed")}</span>}</td></tr>)}</tbody></table></div><Pager offset={offset} count={rows.data.length} total={count} onChange={setOffset}/></> : !rows.error && <><Empty title={text("noRows")}/>{offset > 0 && <Pager offset={offset} count={0} total={count} onChange={setOffset}/>}</>}
     </>}
     {reviewing && <ReviewForm row={reviewing} base={base} onClose={() => setReviewing(null)} onChanged={onChanged}/>}
     {ignoring && <Modal title={text("ignoreTitle")} busy={action.busy} onClose={() => setIgnoring(null)}><p>{text("ignoreHelp")}</p><ErrorNotice error={action.error}/><div className="form-actions"><button disabled={action.busy} onClick={() => setIgnoring(null)}>{text("cancel")}</button><button disabled={action.busy} onClick={() => void action.run(async () => {await write(`${base}/transactions/${ignoring.id}/review`, "POST", {version: ignoring.version, action: "ignore"}); setIgnoring(null); onChanged();})}>{text("ignore")}</button></div></Modal>}
@@ -87,27 +87,30 @@ function StatementDetails({statement, base, revision, onChanged}: {statement: St
 
 function ReviewForm({row, base, onClose, onChanged}: {row: Transaction; base: string; onClose: () => void; onChanged: () => void}) {
   const text = useTranslations("mailReview");
-  const {refresh, setYear} = useWorkspace();
-  const [accountRevision, setAccountRevision] = useState(0);
-  const accounts = useLoad<Account[]>(`${base}/accounts`, accountRevision);
-  const [creating, setCreating] = useState(false);
-  const [accountId, setAccountId] = useState(row.account_id ?? "");
+  const money = useMoney();
+  const {organization, refresh, setYear} = useWorkspace();
   const [kind, setKind] = useState(row.candidate.kind === "refund" ? "refund" : "expense");
   const [currency, setCurrency] = useState(row.candidate.currency ?? "CNY");
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [original, setOriginal] = useState<Consumption | null>(null);
+  const candidates = useLoad<Consumption[]>(`/organizations/${organization.id}/consumptions?kind=expense&limit=30&offset=${offset}&search=${encodeURIComponent(search)}`);
+  const options = (candidates.data ?? []).filter(item => item.currency === currency && item.refund_status !== "full");
+  if (original && !options.some(item => item.id === original.id)) options.unshift(original);
   const action = useAction();
-  const createAction = useAction();
-  const matched = accounts.data?.find(account => account.enabled && account.currency === currency && account.card_tail === row.candidate.card_tail);
-  const selected = accountId || matched?.id || "";
-  const busy = action.busy || createAction.busy;
-  return <Modal title={text("reviewTitle")} busy={busy} onClose={onClose}>
+  return <Modal title={text("reviewTitle")} busy={action.busy} onClose={onClose}>
     <p className="muted">{text("confirmHelp")}</p>
-    {creating && <form onSubmit={event => {event.preventDefault(); const data = new FormData(event.currentTarget); void createAction.run(async () => {const result = await write<{id: string}>(`${base}/accounts`, "POST", {name: data.get("name"), card_tail: data.get("tail"), currency}); setAccountId(result.id); setAccountRevision(value => value + 1); setCreating(false);});}}><h3>{text("addAccount")}</h3><label>{text("accountName")}<input name="name" required maxLength={120}/></label><label>{text("cardTail")}<input name="tail" required pattern="[0-9]{4}" maxLength={4} defaultValue={row.candidate.card_tail ?? ""}/></label><p>{text("accountCurrency", {currency})}</p><ErrorNotice error={createAction.error}/><div className="form-actions"><button type="button" disabled={busy} onClick={() => setCreating(false)}>{text("cancel")}</button><button className="primary" disabled={busy}>{text("saveAccount")}</button></div></form>}<form hidden={creating} onSubmit={event => {event.preventDefault(); const data = new FormData(event.currentTarget); void action.run(async () => {await write(`${base}/transactions/${row.id}/review`, "POST", {version: row.version, action: "confirm", account_id: selected, occurred_on: data.get("occurred"), amount: data.get("amount"), currency, kind, merchant: data.get("merchant"), ...(kind === "refund" ? {accounting_on: data.get("accounting")} : {}), accept_duplicate: data.get("duplicate") === "on"}); setYear(Number(String(kind === "refund" ? data.get("accounting") : data.get("occurred")).slice(0, 4))); onClose(); onChanged(); refresh();});}}>
-      <div className="form-grid"><label>{text("date")}<input name="occurred" type="date" required defaultValue={row.candidate.occurred_on ?? ""}/></label><label>{text("type")}<select value={kind} onChange={event => setKind(event.target.value)}><option value="expense">{text("expense")}</option><option value="refund">{text("refund")}</option></select></label><label>{text("amount")}<input name="amount" type="number" min="0.0001" step="0.0001" required defaultValue={row.candidate.amount ?? ""}/></label><label>{text("currency")}<select value={currency} onChange={event => {setCurrency(event.target.value); setAccountId("");}}>{Array.from(new Set([...currencies, currency])).map(value => <option key={value}>{value}</option>)}</select></label></div>
+    {kind === "refund" && <div className="refund-original-picker"><form className="search-form" onSubmit={event => {event.preventDefault(); setOffset(0); setSearch(query);}}><input aria-label={text("searchOriginal")} placeholder={text("searchOriginal")} value={query} onChange={event => setQuery(event.target.value)}/><button>{text("search")}</button></form>
+      <label>{text("originalExpense")}<select value={original?.id ?? ""} onChange={event => setOriginal(options.find(item => item.id === event.target.value) ?? null)}><option value="">{text("chooseOriginal")}</option>{options.map(item => <option key={item.id} value={item.id}>{item.occurred_on} · {item.merchant || item.description || text("missing")} · {money(item.net_amount ?? item.amount, item.currency)}</option>)}</select></label>
+      <ErrorNotice error={candidates.error}/>{candidates.loading && <Loading/>}{candidates.data && (offset > 0 || candidates.data.length === 30) && <Pager offset={offset} count={candidates.data.length} onChange={setOffset}/>}
+      {original && <p className="calculation-note">{text("refundTarget", {date: original.accounting_on, amount: money(original.net_amount ?? original.amount, original.currency)})}</p>}
+    </div>}
+    <form onSubmit={event => {event.preventDefault(); const data = new FormData(event.currentTarget); void action.run(async () => {await write(`${base}/transactions/${row.id}/review`, "POST", {version: row.version, action: "confirm", occurred_on: data.get("occurred"), amount: data.get("amount"), currency, kind, merchant: data.get("merchant"), ...(kind === "refund" ? {original_consumption_id: original?.id} : {}), accept_duplicate: data.get("duplicate") === "on"}); setYear(Number((kind === "refund" ? original!.accounting_on : String(data.get("occurred"))).slice(0, 4))); onClose(); onChanged(); refresh();});}}>
+      <div className="form-grid"><label>{text("date")}<input name="occurred" type="date" required defaultValue={row.candidate.occurred_on ?? ""}/></label><label>{text("type")}<select value={kind} onChange={event => setKind(event.target.value)}><option value="expense">{text("expense")}</option><option value="refund">{text("refund")}</option></select></label><label>{text("amount")}<input name="amount" type="number" min="0.0001" step="0.0001" required defaultValue={row.candidate.amount ?? ""}/></label><label>{text("currency")}<select value={currency} onChange={event => {setCurrency(event.target.value); setOriginal(null);}}>{Array.from(new Set([...currencies, currency])).map(value => <option key={value}>{value}</option>)}</select></label></div>
       <label>{text("merchant")}<input name="merchant" maxLength={160} defaultValue={row.candidate.merchant ?? ""}/></label>
-      {kind === "refund" && <label>{text("accountingDate")}<input name="accounting" type="date" required/><span className="muted">{text("refundHelp")}</span></label>}
-      <label>{text("account")}<select required value={selected} onChange={event => setAccountId(event.target.value)}><option value="">{text("chooseAccount")}</option>{accounts.data?.filter(account => account.enabled && account.currency === currency).map(account => <option key={account.id} value={account.id}>{account.name} · •••• {account.card_tail} · {account.currency}</option>)}</select></label><button type="button" disabled={busy} onClick={() => setCreating(true)}>{text("addAccount")}</button>
       <label className="checkbox-label"><input name="duplicate" type="checkbox"/>{text("acceptDuplicate")}</label>{row.candidate.issues.includes("possible_duplicate") && <p className="review-issue"><Reason reason="possible_duplicate"/></p>}
-      <ErrorNotice error={accounts.error || action.error}/><div className="form-actions"><button type="button" disabled={busy} onClick={onClose}>{text("cancel")}</button><button className="primary" disabled={busy || accounts.loading || !selected}><Check size={16}/>{action.busy ? text("saving") : text("confirm")}</button></div>
+      <ErrorNotice error={action.error}/><div className="form-actions"><button type="button" disabled={action.busy} onClick={onClose}>{text("cancel")}</button><button className="primary" disabled={action.busy || (kind === "refund" && !original)}><Check size={16}/>{action.busy ? text("saving") : text("confirm")}</button></div>
     </form>
   </Modal>;
 }

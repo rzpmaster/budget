@@ -114,11 +114,11 @@ class CmbParser:
             posted = bank_date(row.get("记账日", row.get("入账日", "")), result.period_end)
             issues = []
             for valid, issue in [(amount, "invalid_amount"), (currency, "unknown_currency"),
-                                 (occurred, "ambiguous_date"), (tail, "account_required")]:
+                                 (occurred, "ambiguous_date")]:
                 if not valid:
                     issues.append(issue)
             if kind == "refund":
-                issues.append("refund_accounting_required")
+                issues.append("original_consumption_required")
             result.transactions.append({"occurred_on": occurred, "posted_on": posted,
                 "amount": amount, "currency": currency, "kind": kind or "unknown",
                 "merchant": description, "card_tail": tail, "issues": issues})

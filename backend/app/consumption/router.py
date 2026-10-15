@@ -6,6 +6,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.consumption.models import Consumption
+from app.consumption.refunds import RefundLink, annotate
 from app.consumption.events import ConsumptionObserver, consumption_observer
 from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate
 from app.core.audit import record
@@ -36,19 +37,23 @@ def authorize(actor: Membership, item: Consumption) -> None:
 def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                             year: int | None = Query(default=None, ge=2000, le=2200),
                             search: str = Query(default="", max_length=160),
+                            kind: str | None = Query(default=None, pattern=r"^(expense|refund)$"),
                             actor: Membership = Depends(current_member),
                             db: Session = Depends(get_db)):
     query = select(Consumption).where(
         Consumption.organization_id == actor.organization_id, Consumption.deleted_at.is_(None),
+        Consumption.id.not_in(select(RefundLink.refund_id)),
     )
+    if kind:
+        query = query.where(Consumption.kind == kind)
     if year is not None:
         query = query.where(Consumption.accounting_on >= date(year, 1, 1),
                             Consumption.accounting_on < date(year + 1, 1, 1))
     if search.strip():
         query = query.where(or_(Consumption.merchant.contains(search.strip(), autoescape=True),
                                 Consumption.description.contains(search.strip(), autoescape=True)))
-    return db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)
-                       .offset(offset).limit(limit)).all()
+    return annotate(db, db.scalars(query.order_by(Consumption.occurred_on.desc(), Consumption.id)
+                       .offset(offset).limit(limit)).all())
 
 
 @router.post("", response_model=ConsumptionRead, status_code=201)
@@ -71,6 +76,8 @@ def create_consumption(payload: ConsumptionInput,
 
 def change(db: Session, actor: Membership, item: Consumption, version: int,
            values: dict, action: str, observer: ConsumptionObserver) -> Consumption:
+    if db.scalar(select(RefundLink.refund_id).where((RefundLink.original_id == item.id) | (RefundLink.refund_id == item.id)).limit(1)):
+        raise HTTPException(422, "linked_refund_read_only")
     before = ConsumptionRead.model_validate(item).model_dump_json()
     changed = db.execute(update(Consumption).where(
         Consumption.id == item.id, Consumption.organization_id == actor.organization_id,

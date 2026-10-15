@@ -6,13 +6,14 @@ from decimal import Decimal
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.consumption.mailbox_jobs import MailboxMessage
 from app.consumption.models import Consumption
 from app.consumption.parsers import parse_message
+from app.consumption.refunds import RefundLink, refunded
 from app.consumption.schemas import ConsumptionRead
 from app.core.audit import record
 from app.core.database import Base, SessionLocal, get_db, new_id, utc_now
@@ -78,6 +79,7 @@ def parse_cached(message_id: str, factory=SessionLocal):
             db.rollback()
             return
         message = db.get(MailboxMessage, message_id)
+        message_org = message.organization_id
         if db.scalar(select(MailStatement.id).where(MailStatement.message_id == message_id)):
             message.status = "needs_review"
             db.commit()
@@ -107,21 +109,13 @@ def parse_cached(message_id: str, factory=SessionLocal):
             ))
             if duplicate:
                 candidate["issues"].append("possible_duplicate")
-            account = None
-            if candidate.get("card_tail") and candidate.get("currency"):
-                account = db.scalar(select(BankAccount).where(
-                    BankAccount.organization_id == message.organization_id,
-                    BankAccount.bank == "cmb", BankAccount.card_tail == candidate["card_tail"],
-                    BankAccount.currency == candidate["currency"], BankAccount.enabled.is_(True),
-                ))
-            if not account and "account_required" not in candidate["issues"]:
-                candidate["issues"].append("account_required")
             db.add(StatementTransaction(organization_id=message.organization_id,
                 statement_id=statement.id, position=index, candidate_json=json.dumps(candidate, ensure_ascii=False),
-                fingerprint=key, account_id=account.id if account else None,
+                fingerprint=key,
                 status="non_consumption" if candidate.get("kind") == "repayment" else "pending"))
         message.status = "needs_review" if result.transactions else "unsupported"
         db.commit()
+    auto_confirm_pending(message_org, factory)
 
 
 def parse_pending(organization_id: str | None = None, factory=SessionLocal):
@@ -132,6 +126,7 @@ def parse_pending(organization_id: str | None = None, factory=SessionLocal):
         ids = list(db.scalars(query.order_by(MailboxMessage.id).limit(50)))
     for message_id in ids:
         parse_cached(message_id, factory)
+    auto_confirm_pending(organization_id, factory)
 
 
 ADMINISTRATOR = Depends(administrator)
@@ -230,45 +225,17 @@ def list_transactions(statement_id: str, offset: int = Query(0, ge=0), limit: in
     return [transaction_view(row) for row in db.scalars(query.order_by(StatementTransaction.position).offset(offset).limit(limit))]
 
 
-class AccountInput(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    card_tail: str = Field(pattern=r"^\d{4}$")
-    currency: str = Field(default="CNY", pattern=r"^[A-Z]{3}$")
-
-
-@router.get("/accounts")
-def list_accounts(actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
-    return [{"id": row.id, "bank": row.bank, "name": row.name, "card_tail": row.card_tail,
-             "currency": row.currency, "enabled": row.enabled}
-            for row in db.scalars(select(BankAccount).where(BankAccount.organization_id == actor.organization_id))]
-
-
-@router.post("/accounts", status_code=201)
-def create_account(payload: AccountInput, actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
-    from sqlalchemy.exc import IntegrityError
-    row = BankAccount(organization_id=actor.organization_id, **payload.model_dump())
-    db.add(row)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "account_exists") from None
-    record(db, actor.organization_id, actor.user_id, row.id, "mailbox.account.create")
-    db.commit()
-    return {"id": row.id}
-
-
 class ReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     action: str = Field(pattern=r"^(confirm|ignore)$")
-    account_id: str | None = None
     occurred_on: date | None = None
-    accounting_on: date | None = None
     amount: Decimal | None = Field(default=None, gt=0, max_digits=19, decimal_places=4)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     kind: str | None = Field(default=None, pattern=r"^(expense|refund)$")
     merchant: str | None = Field(default=None, max_length=160)
     accept_duplicate: bool = False
+    original_consumption_id: str | None = None
 
 
 @router.post("/transactions/{transaction_id}/review")
@@ -281,7 +248,7 @@ def review_transaction(transaction_id: str, payload: ReviewInput,
         raise
 
 
-def apply_review(transaction_id, payload, actor, db):
+def apply_review(transaction_id, payload, actor, db, automatic=False):
     # Serialize duplicate checks for concurrent reviews in the same organization.
     db.execute(update(Organization).where(Organization.id == actor.organization_id).values(name=Organization.name))
     locked = db.execute(update(StatementTransaction).where(
@@ -296,25 +263,43 @@ def apply_review(transaction_id, payload, actor, db):
     if payload.action == "ignore":
         row.status = "ignored"
     else:
-        values = {**candidate, **payload.model_dump(exclude_none=True, exclude={"version", "action", "accept_duplicate", "account_id"})}
-        account = db.get(BankAccount, payload.account_id or row.account_id or "")
-        if not account or account.organization_id != actor.organization_id or not account.enabled:
-            raise HTTPException(422, "account_required")
+        values = {**candidate, **payload.model_dump(exclude_none=True, exclude={"version", "action", "accept_duplicate", "account_id", "original_consumption_id"})}
         if not all(values.get(key) for key in ("occurred_on", "amount", "currency")) or values.get("kind") not in ("expense", "refund"):
             raise HTTPException(422, "transaction_fields_required")
-        if values["currency"] != account.currency:
-            raise HTTPException(422, "account_currency_mismatch")
         occurred = date.fromisoformat(values["occurred_on"]) if isinstance(values["occurred_on"], str) else values["occurred_on"]
-        accounting = payload.accounting_on or occurred
-        if values["kind"] == "refund" and not payload.accounting_on:
-            raise HTTPException(422, "refund_accounting_required")
-        if values["kind"] != "refund" and accounting != occurred:
-            raise HTTPException(422, "invalid_accounting_date")
         amount = Decimal(values["amount"])
+        accounting = occurred
+        original = None
+        if values["kind"] == "refund":
+            original = db.scalar(select(Consumption).where(
+                Consumption.id == payload.original_consumption_id,
+                Consumption.organization_id == actor.organization_id,
+                Consumption.kind == "expense", Consumption.status == "confirmed",
+                Consumption.deleted_at.is_(None), Consumption.currency == values["currency"],
+            ))
+            if not original:
+                raise HTTPException(422, "original_consumption_required")
+            changed = db.execute(update(Consumption).where(
+                Consumption.id == original.id, Consumption.deleted_at.is_(None),
+                Consumption.kind == "expense", Consumption.status == "confirmed",
+                Consumption.currency == values["currency"],
+            ).values(version=Consumption.version + 1))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "original_consumption_required")
+            db.refresh(original)
+            if occurred < original.occurred_on:
+                raise HTTPException(422, "refund_before_expense")
+            if amount > original.amount - refunded(db, original.id):
+                raise HTTPException(422, "refund_exceeds_remaining")
+            accounting = original.accounting_on
         duplicate = db.scalar(select(Consumption.id).where(
             Consumption.organization_id == actor.organization_id, Consumption.occurred_on == occurred,
             Consumption.amount == amount, Consumption.currency == values["currency"],
             Consumption.kind == values["kind"], Consumption.merchant == values.get("merchant", ""),
+            Consumption.id.not_in(select(StatementTransaction.consumption_id).where(
+                StatementTransaction.statement_id == row.statement_id,
+                StatementTransaction.consumption_id.is_not(None),
+            )) if automatic else True,
         ))
         if (duplicate or "possible_duplicate" in candidate.get("issues", [])) and not payload.accept_duplicate:
             raise HTTPException(409, "possible_duplicate")
@@ -323,8 +308,12 @@ def apply_review(transaction_id, payload, actor, db):
             kind=values["kind"], merchant=values.get("merchant", ""), source="mail", status="confirmed")
         db.add(item)
         db.flush()
-        row.account_id, row.consumption_id, row.status = account.id, item.id, "confirmed"
-        record(db, actor.organization_id, actor.user_id, item.id, "consumption.mail.confirm",
+        row.consumption_id, row.status = item.id, "confirmed"
+        if original:
+            db.add(RefundLink(refund_id=item.id, original_id=original.id, organization_id=actor.organization_id))
+            from app.distribution.service import inherit_refund_distribution
+            inherit_refund_distribution(db, actor, original.id, [item.id])
+        record(db, actor.organization_id, actor.user_id, item.id, "consumption.mail.auto_confirm" if automatic else "consumption.mail.confirm",
                after=ConsumptionRead.model_validate(item).model_dump_json())
     record(db, actor.organization_id, actor.user_id, row.id, "mailbox.transaction." + payload.action)
     db.flush()
@@ -337,3 +326,30 @@ def apply_review(transaction_id, payload, actor, db):
         db.get(MailboxMessage, statement.message_id).status = "parsed"
     db.commit()
     return transaction_view(row)
+
+
+def auto_confirm_pending(organization_id=None, factory=SessionLocal):
+    with factory() as db:
+        query = select(StatementTransaction).where(StatementTransaction.status == "pending")
+        if organization_id:
+            query = query.where(StatementTransaction.organization_id == organization_id)
+        rows = list(db.scalars(query.order_by(StatementTransaction.id)))
+        for row in rows:
+            candidate = json.loads(row.candidate_json)
+            if candidate.get("kind") != "expense" or set(candidate.get("issues", [])) - {"account_required"}:
+                continue
+            actor = db.scalar(select(Membership).where(Membership.organization_id == row.organization_id,
+                                                       Membership.role == "admin").order_by(Membership.user_id))
+            if not actor:
+                continue
+            try:
+                apply_review(row.id, ReviewInput(version=row.version, action="confirm"), actor, db, automatic=True)
+            except HTTPException as error:
+                db.rollback()
+                if error.detail == "possible_duplicate":
+                    current = db.get(StatementTransaction, row.id)
+                    value = json.loads(current.candidate_json)
+                    if "possible_duplicate" not in value.get("issues", []):
+                        value.setdefault("issues", []).append("possible_duplicate")
+                        current.candidate_json = json.dumps(value, ensure_ascii=False)
+                        db.commit()

@@ -48,7 +48,7 @@ def test_cmb_parser_separate_tables_dates_types_and_encoding():
     assert expense["occurred_on"] == "2026-12-30" and expense["posted_on"] == "2027-01-01"
     assert expense["amount"] == "12.34" and expense["currency"] == "CNY"
     assert refund["kind"] == "refund" and refund["amount"] == "5.00"
-    assert "refund_accounting_required" in refund["issues"]
+    assert "original_consumption_required" in refund["issues"]
     assert repayment["kind"] == "repayment"
     assert installment["amount"] == "10.00"  # Only this period's posted installment.
 
@@ -59,7 +59,7 @@ def test_missing_year_bad_fields_and_unsupported_attachment_remain_reviewable():
     assert all("ambiguous_date" in row["issues"] for row in result.transactions)
     invalid = parse_message(statement_mail(rows=[("0132", "0102", "Test", "not money", "????", "", "")]))
     assert "invalid_amount" in invalid.transactions[0]["issues"]
-    assert "account_required" in invalid.transactions[0]["issues"]
+    assert "ambiguous_date" in invalid.transactions[0]["issues"]
     message = EmailMessage()
     message["Subject"] = "招商银行信用卡电子盖章账单"
     message.set_content("请查收附件")
@@ -71,6 +71,7 @@ def test_missing_year_bad_fields_and_unsupported_attachment_remain_reviewable():
 def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkeypatch):
     application, db = context
     factory = lambda: Session(db.bind)
+    monkeypatch.setattr(service, "auto_confirm_pending", lambda *args: None)
     original_parse = service.parse_pending
     monkeypatch.setattr(service, "parse_pending", lambda org: original_parse(org, factory))
 
@@ -89,10 +90,6 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             path = f"/api/v1/organizations/{org}/mailbox"
             assert (await member.post(path + "/parse")).status_code == 403
             assert (await stranger.get(path + "/statements")).status_code == 403
-            account = await owner.post(path + "/accounts", json={"name": "Test CMB", "card_tail": "1234"})
-            account_id = account.json()["id"]
-            assert account.status_code == 201
-            assert (await owner.post(path + "/accounts", json={"name": "Duplicate", "card_tail": "1234"})).status_code == 409
             assert (await owner.post(path + "/parse")).json()["queued"] == 1
             db.expire_all()
             statements = (await owner.get(path + "/statements")).json()
@@ -110,7 +107,7 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             pending_rows = (await owner.get(path + f"/statements/{statement_id}/transactions?status=pending&limit=2&offset=1")).json()
             assert len(pending_rows) == 2 and all(row["status"] == "pending" for row in pending_rows)
             assert pending_rows[0]["id"] == rows[1]["id"]
-            assert all(row["account_id"] == account_id for row in rows)
+            assert all(row["account_id"] is None for row in rows)
             assert db.scalar(select(func.count()).select_from(Consumption)) == 0
             assert (await owner.post(path + "/parse")).json()["queued"] == 0
             assert db.scalar(select(func.count()).select_from(service.StatementTransaction)) == 4
@@ -121,7 +118,7 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             assert (await owner.post(review, json={"version": 1, "action": "confirm"})).status_code == 409
             refund_review = path + "/transactions/" + rows[1]["id"] + "/review"
             assert (await owner.post(refund_review, json={"version": 1, "action": "confirm"})).status_code == 422
-            refund = await owner.post(refund_review, json={"version": 1, "action": "confirm", "accounting_on": "2026-12-30"})
+            refund = await owner.post(refund_review, json={"version": 1, "action": "confirm", "original_consumption_id": confirmed.json()["consumption_id"]})
             assert refund.status_code == 200, refund.text
             item = db.get(Consumption, refund.json()["consumption_id"])
             assert item.accounting_on == date(2026, 12, 30) and item.occurred_on == date(2027, 1, 2)
@@ -159,3 +156,78 @@ def test_bad_cipher_is_diagnostic_not_a_crash(context):
     db.expire_all()
     assert db.get(MailboxMessage, message.id).status == "unsupported"
     assert db.scalar(select(service.MailStatement)).reason == "decryption_failed"
+
+
+def test_automatic_expenses_and_linked_partial_full_refunds(context):
+    from app.budget.models import AnnualBudget, BudgetItem
+    from app.distribution.models import Distribution
+    application, db = context
+    factory = lambda: Session(db.bind)
+
+    async def scenario():
+        async with client(application) as owner:
+            user_id = await register(owner)
+            org = await organization(owner)
+            path = f"/api/v1/organizations/{org}"
+            message = MailboxMessage(organization_id=org, mailbox_email="123@qq.com", uid_validity="1", uid="1",
+                encrypted_source=cipher().encrypt(statement_mail()).decode())
+            db.add(message)
+            db.commit()
+            service.parse_cached(message.id, factory)
+            db.expire_all()
+            rows = list(db.scalars(select(service.StatementTransaction).order_by(service.StatementTransaction.position)))
+            assert [row.status for row in rows] == ["confirmed", "pending", "non_consumption", "confirmed"]
+            assert all(row.account_id is None for row in rows)
+            assert db.scalar(select(func.count()).select_from(Consumption)) == 2
+            service.auto_confirm_pending(org, factory)
+            assert db.scalar(select(func.count()).select_from(Consumption)) == 2
+            original_id = rows[0].consumption_id
+            budget = AnnualBudget(organization_id=org, created_by=user_id, year=2026,
+                                  name="Test", currency="CNY", status="locked")
+            db.add(budget)
+            db.flush()
+            item = BudgetItem(budget_id=budget.id, name="Test item", amount=100)
+            db.add(item)
+            db.flush()
+            db.add(Distribution(consumption_id=original_id, organization_id=org, budget_id=budget.id,
+                                item_id=item.id, state="project", assigned_by=user_id))
+            db.commit()
+            review = path + "/mailbox/transactions/" + rows[1].id + "/review"
+            assert (await owner.post(review, json={"version": 1, "action": "confirm"})).status_code == 422
+            payload = {"version": 1, "action": "confirm", "original_consumption_id": original_id}
+            assert (await owner.post(review, json={**payload, "amount": "20"})).status_code == 422
+            assert (await owner.post(review, json={**payload, "occurred_on": "2026-12-29"})).status_code == 422
+            partial = await owner.post(review, json=payload)
+            assert partial.status_code == 200, partial.text
+            refund_id = partial.json()["consumption_id"]
+            original = next(row for row in (await owner.get(path + "/consumptions")).json() if row["id"] == original_id)
+            assert original["net_amount"] == "7.3400" and original["refund_status"] == "partial"
+            assert original["amount"] == "12.3400" and original["refunded_amount"] == "5.0000"
+            assert db.get(Distribution, refund_id).item_id == item.id
+            overview = (await owner.get(path + "/analysis/overview?year=2026&currency=CNY")).json()
+            assert Decimal(overview["annual"]["net"]) == Decimal("7.34")
+            assert Decimal(overview["annual"]["project_net"]) == Decimal("7.34")
+            reassigned = await owner.put(path + "/distribution", json={"consumption_id": original_id,
+                "version": original["version"], "state": "outside", "budget_id": budget.id, "budget_version": 1})
+            assert reassigned.status_code == 200, reassigned.text
+            assert db.get(Distribution, refund_id).state == "outside"
+            # The rest of the refund leaves the original fact visible with a zero net amount.
+            rest = service.StatementTransaction(organization_id=org, statement_id=rows[0].statement_id, position=10,
+                candidate_json=json.dumps({"kind": "refund", "amount": "7.34", "currency": "CNY",
+                    "occurred_on": "2027-01-03", "merchant": "Remaining refund", "issues": []}), fingerprint="remaining")
+            db.add(rest)
+            db.commit()
+            full = await owner.post(path + "/mailbox/transactions/" + rest.id + "/review", json=payload)
+            assert full.status_code == 200, full.text
+            visible = (await owner.get(path + "/consumptions")).json()
+            assert len(visible) == 2
+            original = next(row for row in visible if row["id"] == original_id)
+            assert original["refund_status"] == "full" and Decimal(original["net_amount"]) == 0
+            overview = (await owner.get(path + "/analysis/overview?year=2026&currency=CNY")).json()
+            assert Decimal(overview["annual"]["net"]) == 0
+            assert Decimal(overview["annual"]["outside_net"]) == 0
+            assert (await owner.delete(path + f"/consumptions/{original_id}?version={original['version']}")).status_code == 422
+            distribution = (await owner.get(path + "/distribution?year=2026")).json()
+            assert distribution["total"] == 1
+
+    asyncio.run(scenario())

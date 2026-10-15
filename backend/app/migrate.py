@@ -1,5 +1,6 @@
 """Initialize a fresh database explicitly: python -m app.migrate."""
 from app.consumption.mail_parsing import BankAccount, MailStatement, StatementTransaction  # noqa: F401
+from app.consumption.refunds import RefundLink  # noqa: F401
 from app.consumption.models import Consumption  # noqa: F401
 from app.consumption.mailbox import MailboxConnection  # noqa: F401
 from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage, MailboxSchedule, DEFAULT_CRON, next_run  # noqa: F401

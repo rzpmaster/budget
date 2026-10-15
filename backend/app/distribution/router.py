@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.consumption.models import Consumption
+from app.consumption.refunds import RefundLink, annotate
 from app.core.database import get_db
 from app.distribution.models import Distribution
 from app.distribution.schemas import Assignment, AssignmentBatch, DistributionPage, DistributionRead
@@ -24,7 +25,8 @@ def list_distribution(year: int | None = Query(default=None, ge=2000, le=2200),
                        offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                        actor: Membership = Depends(current_member), db: Session = Depends(get_db)):
     conditions = [Consumption.organization_id == actor.organization_id,
-                  Consumption.deleted_at.is_(None), Consumption.status == "confirmed"]
+                  Consumption.deleted_at.is_(None), Consumption.status == "confirmed",
+                  Consumption.id.not_in(select(RefundLink.refund_id))]
     if year is not None:
         conditions.extend([Consumption.accounting_on >= date(year, 1, 1),
                            Consumption.accounting_on < date(year + 1, 1, 1)])
@@ -40,6 +42,7 @@ def list_distribution(year: int | None = Query(default=None, ge=2000, le=2200),
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.execute(query.order_by(Consumption.accounting_on.desc(), Consumption.id)
                       .offset(offset).limit(limit)).all()
+    annotate(db, [item for item, _ in rows])
     return DistributionPage(items=[view(item, link) for item, link in rows], total=total)
 
 

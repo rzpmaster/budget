@@ -84,6 +84,9 @@ def assign(db: Session, actor: Membership, assignments: list[Assignment]) -> lis
         items = {}
         before = {}
         for item_id in sorted(ids):
+            from app.consumption.refunds import RefundLink
+            if db.get(RefundLink, item_id):
+                raise HTTPException(422, "refund_distribution_follows_original")
             request = by_id[item_id]
             item = db.scalar(select(Consumption).where(
                 Consumption.id == item_id, Consumption.organization_id == actor.organization_id,
@@ -135,6 +138,9 @@ def assign(db: Session, actor: Membership, assignments: list[Assignment]) -> lis
                 result_link = link
             record(db, actor.organization_id, actor.user_id, item.id, "distribution.assign",
                    before=before[item.id], after=view(item, result_link).model_dump_json())
+            db.flush()
+            refund_ids = list(db.scalars(select(RefundLink.refund_id).where(RefundLink.original_id == item.id)))
+            inherit_refund_distribution(db, actor, item.id, refund_ids)
         db.flush()
         results = [view(items[value.consumption_id], db.get(Distribution, value.consumption_id))
                    for value in assignments]
@@ -159,3 +165,21 @@ def reconcile_consumption(db: Session, actor: Membership, item: Consumption) -> 
         record(db, actor.organization_id, actor.user_id, item.id, "distribution.invalidate",
                before=before, after=json.dumps({"state": "unclassified",
                    "reason": "消费核算年度、币种或确认状态变化，原归属不再有效"}, ensure_ascii=False))
+
+
+def inherit_refund_distribution(db, actor, original_id, refund_ids):
+    """A linked refund always offsets the same budget item as its original expense."""
+    original = db.get(Distribution, original_id)
+    for refund_id in refund_ids:
+        link = db.get(Distribution, refund_id)
+        if original is None:
+            if link:
+                db.delete(link)
+        else:
+            if link is None:
+                link = Distribution(consumption_id=refund_id, organization_id=actor.organization_id)
+                db.add(link)
+            link.budget_id, link.item_id, link.state = original.budget_id, original.item_id, original.state
+            link.assigned_by, link.method, link.reason = actor.user_id, "refund", "refund_follows_original"
+            link.updated_at = utc_now()
+        record(db, actor.organization_id, actor.user_id, refund_id, "distribution.refund.inherit")

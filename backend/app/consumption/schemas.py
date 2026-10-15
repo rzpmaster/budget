@@ -34,3 +34,7 @@ class ConsumptionRead(BaseModel):
     status: str
     source: str
     version: int
+
+    refunded_amount: Decimal = Decimal(0)
+    net_amount: Decimal | None = None
+    refund_status: str = "none"
