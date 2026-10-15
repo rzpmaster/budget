@@ -8,7 +8,7 @@ export function useLoad<T>(path: string, revision = 0) {
   useEffect(() => {
     const controller = new AbortController();
     api<T>(path, { signal: controller.signal }).then(data => setResult({ key, data })).catch(error => {
-      if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : "连接失败" });
+      if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : "connectionFailed" });
     });
     return () => controller.abort();
   }, [path, key]);
@@ -21,7 +21,7 @@ export function useAction() {
   async function run(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setError("");
-    try { await action(); } catch (error) { setError(error instanceof Error ? error.message : "操作失败"); }
+    try { await action(); } catch (error) { setError(error instanceof Error ? error.message : "operationFailed"); }
     finally { setBusy(false); }
   }
   return { busy, error, run, clear: () => setError("") };

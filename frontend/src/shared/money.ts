@@ -12,7 +12,7 @@ export function decimal(value: bigint): string {
   return `${sign}${absolute / 10000n}.${String(absolute % 10000n).padStart(4, "0")}`;
 }
 export function money(value: string | null, currency = "CNY", locale = "zh-CN"): string {
-  if (value === null) return "待填写";
+  if (value === null) return "—";
   const parsed = units(value); const absolute = parsed < 0n ? -parsed : parsed;
   const minimum = currency === "JPY" ? 0 : 2;
   const fraction = String(absolute % 10000n).padStart(4, "0").replace(/0+$/, "").padEnd(minimum, "0");

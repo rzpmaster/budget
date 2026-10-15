@@ -249,3 +249,58 @@ def test_member_listing_requires_admin_and_is_organization_scoped(context):
             assert (await member.get(f"/api/v1/organizations/{other}/members")).status_code == 403
 
     asyncio.run(scenario())
+
+
+def test_mailbox_configuration_is_private_encrypted_and_versioned(context, monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.consumption.mailbox import MailboxConnection
+
+    key = Fernet.generate_key()
+    monkeypatch.setenv("MAILBOX_ENCRYPTION_KEY", key.decode())
+    application, db = context
+    secret = "test-qq-authorization-code"
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member, client(application) as other:
+            await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "member-mail@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id, role="member"))
+            db.commit()
+            await register(other, "other-mail@example.test")
+            other_org = await organization(other)
+            path = f"/api/v1/organizations/{org}/mailbox"
+            assert (await member.get(path)).status_code == 403
+            assert (await other.get(path)).status_code == 403
+            assert (await owner.get(path)).json()["version"] == 0
+            saved = await owner.put(path, json={"email": "12345@qq.com", "authorization_code": secret, "version": 0})
+            assert saved.status_code == 200, saved.text
+            assert secret not in saved.text
+            assert saved.json()["status"] == "configured_unverified"
+            assert saved.json()["sync_available"] is False
+            stored = db.get(MailboxConnection, org)
+            assert stored.encrypted_code != secret
+            assert Fernet(key).decrypt(stored.encrypted_code.encode()).decode() == secret
+            assert (await other.get(f"/api/v1/organizations/{other_org}/mailbox")).json()["configured"] is False
+            assert (await member.put(path, json={"email": "12345@qq.com", "version": 1})).status_code == 403
+            assert (await owner.put(path, json={"email": "12345@qq.com", "version": 0})).status_code == 409
+            assert (await owner.put(path, json={"email": "12345@qq.com", "version": 1})).json()["version"] == 2
+            assert db.get(MailboxConnection, org).encrypted_code == stored.encrypted_code
+            assert (await owner.put(path, json={"email": "changed@qq.com", "version": 2})).status_code == 422
+            assert secret not in (await owner.get(path)).text
+            audits = db.scalars(select(AuditEvent).where(AuditEvent.action == "mailbox.configure")).all()
+            assert len(audits) == 2
+            assert all(secret not in row.before + row.after for row in audits)
+
+    asyncio.run(scenario())
+
+
+def test_mailbox_generated_key_survives_reopening(tmp_path, monkeypatch):
+    from app.consumption import mailbox
+
+    monkeypatch.delenv("MAILBOX_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setattr(mailbox.settings, "mailbox_encryption_key", None)
+    monkeypatch.setattr(mailbox, "__file__", str(tmp_path / "app" / "consumption" / "mailbox.py"))
+    encrypted = mailbox.cipher().encrypt(b"example-code")
+    assert (tmp_path / ".mailbox.key").is_file()
+    assert mailbox.cipher().decrypt(encrypted) == b"example-code"

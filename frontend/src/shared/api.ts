@@ -7,7 +7,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;
-    const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((entry: { msg: string }) => entry.msg).join("；") : `请求失败（${response.status}）`;
+    const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((entry: { msg: string }) => entry.msg).join("; ") : `requestFailed:${response.status}`;
     if (response.status === 401) window.dispatchEvent(new Event("budget:unauthorized"));
     throw new ApiError(message, response.status);
   }

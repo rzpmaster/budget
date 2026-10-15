@@ -12,6 +12,13 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'service-process.ps1')
 $frontendPath = Join-Path $projectRoot 'frontend'
+$venvPath = Join-Path $projectRoot 'backend/.venv'
+$activatePath = Join-Path $venvPath 'Scripts/Activate.ps1'
+if (-not (Test-Path -LiteralPath $activatePath -PathType Leaf)) {
+    throw 'Project venv is missing. Run scripts/start-api.ps1 -Install first, then retry.'
+}
+. $activatePath
+Write-Host "Python environment: $env:VIRTUAL_ENV"
 $npmName = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $npmExecutable = (Get-Command $npmName -CommandType Application -ErrorAction Stop |
     Select-Object -First 1).Source

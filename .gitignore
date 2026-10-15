@@ -13,3 +13,5 @@ node_modules/
 coverage/
 *.log
 .runtime/
+.mailbox.key
+.secret
