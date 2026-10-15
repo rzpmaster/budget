@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.analysis.router import router as analysis_router
 from app.budget.router import router as budget_router
 from app.consumption.router import router as consumption_router
 from app.distribution.router import router as distribution_router
@@ -18,6 +19,7 @@ def create_app() -> FastAPI:
     app.include_router(consumption_router)
     app.include_router(budget_router)
     app.include_router(distribution_router)
+    app.include_router(analysis_router)
     app.state.consumption_observer = reconcile_consumption
 
     @app.get("/api/v1/health", tags=["system"])
