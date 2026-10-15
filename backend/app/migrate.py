@@ -1,4 +1,5 @@
 """Initialize a fresh database explicitly: python -m app.migrate."""
+from app.consumption.automatic import AutomaticItem, AutomaticMailSource, LegacyAutomaticMigration, migrate_legacy  # noqa: F401
 from app.consumption.mail_parsing import BankAccount, MailStatement, StatementTransaction  # noqa: F401
 from app.consumption.refunds import RefundLink  # noqa: F401
 from app.consumption.models import Consumption  # noqa: F401
@@ -24,3 +25,4 @@ if __name__ == "__main__":
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         migrate_mailbox_schedules(db)
+        migrate_legacy(db)

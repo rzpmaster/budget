@@ -3,31 +3,22 @@ import {useFormatter, useTranslations} from "next-intl";
 import {Mail, ShieldCheck, PlugZap} from "lucide-react";
 import {catalogs} from "@/i18n/catalogs";
 import {useWorkspace} from "@/shared/context";
-import {useAction, useLoad} from "@/shared/hooks";
+import {useAction} from "@/shared/hooks";
 import {api, write} from "@/shared/api";
-import {ErrorNotice, Loading} from "@/shared/ui";
+import {ErrorNotice} from "@/shared/ui";
 import {useEffect, useRef, useState} from "react";
 
-interface Mailbox {
+export interface Mailbox {
+  id?: string; provider?: string; bank?: string;
   email: string; configured: boolean; version: number; polling_enabled: boolean;
-  cron: string; queued: boolean; running: boolean; senders: {address: string; note: string}[]; since: string;
+  cron: string; queued: boolean; running: boolean; senders: {address: string; note: string}[];
   verification_result: string; verified_at: string | null;
   last_run_at: string | null; next_run_at: string | null;
   last_result: string; last_imported: number; pending_messages: number;
 }
 type TestResult = {ok: boolean; result: string};
-export function MailboxSettings() {
-  const text = useTranslations("mailbox");
-  const {organization, revision, refresh} = useWorkspace();
-  const path = `/organizations/${organization.id}/mailbox`;
-  const response = useLoad<Mailbox>(path, revision);
-  const [saved, setSaved] = useState(false);
-  if (organization.role !== "admin") return null;
-  if (response.loading) return <section className="panel"><Loading/></section>;
-  if (response.error || !response.data) return <section className="panel"><ErrorNotice error={response.error}/><button onClick={refresh}>{text("reloadMailboxSettings")}</button></section>;
-  return <MailboxForm key={response.data.version} mailbox={response.data} path={path} saved={saved} onSaved={() => {setSaved(true); refresh();}}/>;
-}
-function MailboxForm({mailbox, path, saved, onSaved}: {mailbox: Mailbox; path: string; saved: boolean; onSaved: () => void}) {
+export interface AutomaticOptions {providers: {id: string; host: string; port: number}[]; banks: {id: string; senders: {address: string; note: string}[]}[]; cron: string}
+export function MailboxForm({mailbox, path, saved, onSaved, options, creating = false, onBusyChange}: {mailbox: Mailbox; path: string; saved: boolean; onSaved: () => void; options?: AutomaticOptions; creating?: boolean; onBusyChange?: (busy: boolean) => void}) {
   const text = useTranslations("mailbox");
   const resultText = useTranslations("mailResults");
   const format = useFormatter();
@@ -37,12 +28,15 @@ function MailboxForm({mailbox, path, saved, onSaved}: {mailbox: Mailbox; path: s
   const pullAction = useAction();
   const [status, setStatus] = useState(mailbox);
   const [dirty, setDirty] = useState(false);
+  const [provider, setProvider] = useState(mailbox.provider ?? "");
+  const [bank, setBank] = useState(mailbox.bank ?? "");
   const [senders, setSenders] = useState(mailbox.senders);
   const form = useRef<HTMLFormElement>(null);
   const [enabled, setEnabled] = useState(mailbox.polling_enabled);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [testedAt, setTestedAt] = useState<string | null>(null);
   const busy = saveAction.busy || testAction.busy || pullAction.busy;
+  useEffect(() => {onBusyChange?.(busy); return () => onBusyChange?.(false);}, [busy, onBusyChange]);
   useEffect(() => {
     if (!status.queued && !status.running) return;
     let active = true;
@@ -53,22 +47,23 @@ function MailboxForm({mailbox, path, saved, onSaved}: {mailbox: Mailbox; path: s
   const dateLabel = (value: string | null) => value ? format.dateTime(new Date(value), {dateStyle: "medium", timeStyle: "short", timeZone: organization.timezone}) : text("notYet");
   function credentials(data: FormData) {
     const code = String(data.get("authorization_code") ?? "").trim();
-    return {email: data.get("email"), version: mailbox.version, ...(code ? {authorization_code: code} : {})};
+    return {provider, bank, email: data.get("email"), version: mailbox.version, ...(code ? {authorization_code: code} : {})};
   }
-  return <section className="panel mailbox-panel"><div className="section-heading"><div><span className="eyebrow">MAILBOX CONNECTION</span><h3><Mail size={19}/>{text("qqMailboxSettings")}</h3><p>{text("managedByOrganizationAdministratorsUseASeparateAuthorizationCode")}</p></div><span className={`pill ${(testResult ? testResult.ok : mailbox.verification_result === "connected") ? "green" : ""}`}>{testResult ? resultLabel(testResult.result) : mailbox.configured ? resultLabel(mailbox.verification_result) : text("notConfigured")}</span></div>
+  return <section className="panel mailbox-panel"><div className="section-heading"><div><span className="eyebrow">MAILBOX CONNECTION</span><h3><Mail size={19}/>{text("automaticSettings")}</h3><p>{text("managedByOrganizationAdministratorsUseASeparateAuthorizationCode")}</p></div><span className={`pill ${(testResult ? testResult.ok : mailbox.verification_result === "connected") ? "green" : ""}`}>{testResult ? resultLabel(testResult.result) : mailbox.configured ? resultLabel(mailbox.verification_result) : text("notConfigured")}</span></div>
     <form ref={form} onChange={() => setDirty(true)} onSubmit={event => {
       event.preventDefault(); const data = new FormData(event.currentTarget);
       void saveAction.run(async () => {
-        await write(path, "PUT", {...credentials(data), polling_enabled: enabled,
-          cron: data.get("cron"), since: data.get("since"),
+        await write(path, creating ? "POST" : "PUT", {...credentials(data), polling_enabled: enabled,
+          cron: data.get("cron"),
           senders: senders.filter(value => value.address.trim() || value.note.trim())});
         onSaved();
       });
     }}>
+      {options && <div className="form-grid"><label>{text("mailProvider")}<select required value={provider} onChange={event => setProvider(event.target.value)}><option value="">{text("chooseProvider")}</option>{options.providers.map(value => <option key={value.id} value={value.id}>{text("providerQQ")}</option>)}</select></label><label>{text("bankType")}<select required value={bank} onChange={event => {const value = event.target.value; setBank(value); if (!senders.length) setSenders(options.banks.find(item => item.id === value)?.senders ?? []);}}><option value="">{text("chooseBank")}</option>{options.banks.map(value => <option key={value.id} value={value.id}>{text("bankCMB")}</option>)}</select></label></div>}
       <div className="form-grid"><label>{text("qqEmailAddress")}<input name="email" type="email" required maxLength={254} defaultValue={mailbox.email} placeholder={text("yourAddressQqCom")} autoComplete="off"/></label><label>{text("imapAuthorizationCode")}<input name="authorization_code" type="password" required={!mailbox.configured} minLength={8} maxLength={256} placeholder={mailbox.configured ? text("encryptedCodeSavedLeaveBlankToKeepIt") : text("enableIMAPInQQMailSettingsToObtainA")} autoComplete="new-password"/></label></div>
-      <p className="muted">{text("serverImapQqCom993TLSANewAddress")}</p>
+      <p className="muted">{text("serverImapQqCom993TLSANewAddress")}</p><p className="muted">{text("separateDrivers")}</p>
       <div className="sync-settings"><h4>{text("pollingSettings")}</h4><label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={busy} onChange={event => setEnabled(event.target.checked)}/>{text("enablePolling")}</label>
-        <div className="form-grid"><label>{text("cronExpression")}<input name="cron" required maxLength={120} defaultValue={mailbox.cron} spellCheck={false}/><span className="muted">{text("cronHelp", {timezone: organization.timezone})}</span></label><label>{text("startDate")}<input name="since" type="date" required defaultValue={mailbox.since}/></label></div>
+        <div className="form-grid"><label>{text("cronExpression")}<input name="cron" required maxLength={120} defaultValue={mailbox.cron} spellCheck={false}/><span className="muted">{text("cronHelp", {timezone: organization.timezone})}</span></label></div>
         <h4>{text("senderFilter")}</h4>
         {senders.map((sender, index) => <div className="sender-rule" key={index}>
           <label>{text("senderAddress")}<input type="email" required maxLength={254} value={sender.address} onChange={event => setSenders(values => values.map((item, position) => position === index ? {...item, address: event.target.value} : item))}/></label>
@@ -89,7 +84,7 @@ function MailboxForm({mailbox, path, saved, onSaved}: {mailbox: Mailbox; path: s
         const node = form.current!;
         const email = node.elements.namedItem("email") as HTMLInputElement;
         const code = node.elements.namedItem("authorization_code") as HTMLInputElement;
-        if (!email.reportValidity() || !code.reportValidity()) return;
+        if (!email.reportValidity() || !code.reportValidity() || !Array.from(node.querySelectorAll<HTMLSelectElement>("select[required]")).every(select => select.reportValidity())) return;
         setTestResult(null);
         void testAction.run(async () => {
           const result = await write<TestResult>(`${path}/test`, "POST", credentials(new FormData(node)));

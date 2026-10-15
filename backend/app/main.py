@@ -6,6 +6,7 @@ import asyncio
 from app.analysis.router import router as analysis_router
 from app.budget.router import router as budget_router
 from app.consumption.router import router as consumption_router
+from app.consumption.automatic import router as automatic_router
 from app.consumption.mailbox import router as mailbox_router
 from app.consumption.mail_parsing import router as mail_parsing_router
 from app.consumption.mailbox_jobs import scheduler
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
     app.include_router(identity_router)
     app.include_router(consumption_router)
     app.include_router(mailbox_router)
+    app.include_router(automatic_router)
     app.include_router(mail_parsing_router)
     app.include_router(budget_router)
     app.include_router(distribution_router)

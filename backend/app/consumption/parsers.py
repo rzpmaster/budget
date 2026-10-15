@@ -127,10 +127,11 @@ class CmbParser:
         return result
 
 
-PARSERS = (CmbParser(),)
+BANK_PARSERS = {"cmb": CmbParser()}
+PARSERS = tuple(BANK_PARSERS.values())
 
 
-def parse_message(raw: bytes) -> ParseResult:
+def parse_message(raw: bytes, bank: str | None = None) -> ParseResult:
     message = BytesParser(policy=policy.default).parsebytes(raw)
     html_parts = []
     attachments = False
@@ -144,8 +145,8 @@ def parse_message(raw: bytes) -> ParseResult:
             if isinstance(content, str):
                 html_parts.append(content)
     html = "\n".join(html_parts)
-    for parser in PARSERS:
-        if parser.matches(str(message.get("Subject", "")), html):
+    for parser in ([BANK_PARSERS[bank]] if bank in BANK_PARSERS else [] if bank is not None else PARSERS):
+        if bank is not None or parser.matches(str(message.get("Subject", "")), html):
             result = parser.parse(html)
             if not result.transactions and attachments:
                 result.reason = "unsupported_attachment"

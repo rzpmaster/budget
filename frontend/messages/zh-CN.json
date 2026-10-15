@@ -102,7 +102,7 @@
     "noMatchingTransactions": "没有找到匹配的消费",
     "noTransactionsThisYear": "这一年还没有消费记录",
     "addATransactionToBeginYouCanAllocateIt": "点击「记一笔」开始。记录后可以在消费分发模块选择预算归属。",
-    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "管理员可在上方「邮件解析与审核」查看明细并确认入账，在「邮箱配置」管理连接和拉取计划。",
+    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "点击「自动记账」管理邮箱拉取、账单解析和退款审核。",
     "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "邮箱连接、拉取和账单审核由管理员管理。",
     "deleteThisTransaction": "删除这笔消费？",
     "keep": "保留",
@@ -120,7 +120,8 @@
     "deleteTransactionExplanation": "将移除这笔 {amount} 的{type}，不再参与统计。历史审计保留，仅管理员可恢复。",
     "fullyRefunded": "已全额退款（累计退款 {amount}）",
     "partiallyRefunded": "已部分退款（累计退款 {amount}）",
-    "originalAmount": "原金额：{amount}"
+    "originalAmount": "原金额：{amount}",
+    "automaticBookkeeping": "自动记账"
   },
   "mailbox": {
     "reloadMailboxSettings": "重新读取邮箱配置",
@@ -137,7 +138,7 @@
     "settingsAreSavedWithEncryptionConnectionTestingMailSync": "当前支持加密保存配置。邮件连接验证、同步和招商银行账单解析尚未实现，保存配置不会开始读取邮件。",
     "mailboxSettingsSaved": "邮箱配置已保存。",
     "saving": "保存中…",
-    "saveMailboxSettings": "保存邮箱配置",
+    "saveMailboxSettings": "保存自动项",
     "pollingSettings": "定时拉取",
     "enablePolling": "启用定时拉取",
     "pollingInterval": "拉取间隔（分钟，5–1440）",
@@ -145,7 +146,7 @@
     "senderFilter": "需要处理的发件人",
     "senderPlaceholder": "每行填写一个完整邮箱地址",
     "senderHelp": "最多 50 个发件人，按完整邮箱地址精确匹配。备注仅用于辨认，不参与匹配。",
-    "pollingHelp": "拉取以只读方式访问收件箱，不改变已读状态。招商银行 HTML 账单会自动解析，可在「邮件解析与审核」核对并确认入账；附件账单和未知格式保留待处理。",
+    "pollingHelp": "邮件以只读方式拉取并按所选银行解析，普通消费自动入账；退款在本页审核后抵扣原消费。",
     "verifiedAt": "最近验证成功时间",
     "lastPull": "最近拉取时间",
     "nextPull": "下次拉取时间（按已保存设置）",
@@ -165,7 +166,15 @@
     "pullNow": "立即拉取",
     "pullHelp": "立即拉取使用已保存的配置，请先保存修改。关闭定时拉取后仍可手动执行；任务提交后立即开始执行。",
     "pullQueued": "已加入拉取队列，等待执行。",
-    "pullRunning": "正在拉取邮件…"
+    "pullRunning": "正在拉取邮件…",
+    "automaticSettings": "自动记账配置",
+    "mailProvider": "邮箱类型",
+    "chooseProvider": "请选择邮箱类型",
+    "providerQQ": "QQ 邮箱",
+    "bankType": "银行类型",
+    "chooseBank": "请选择银行类型",
+    "bankCMB": "招商银行",
+    "separateDrivers": "邮箱类型仅决定邮件连接和拉取，银行类型仅决定账单解析。首次拉取匹配发件人的历史邮件，不需要设置开始日期。"
   },
   "distribution": {
     "projectUnavailable": "项目已不可用",
@@ -391,7 +400,8 @@
     "dark": "深色",
     "system": "跟随系统",
     "local": "仅保存在此设备，不影响组织业务数据",
-    "logout": "退出登录"
+    "logout": "退出登录",
+    "automatic": "自动消费与审核"
   },
   "status": {
     "draft": "预算尚未定档",
@@ -439,7 +449,9 @@
     "refund_before_expense": "退款到账日期不能早于原消费日期",
     "refund_exceeds_remaining": "退款超过原消费剩余可退金额",
     "linked_refund_read_only": "已关联退款的消费需保留原始金额和日期，暂不支持直接修改或删除",
-    "refund_distribution_follows_original": "退款预算归属跟随原消费，请修改原消费归属"
+    "refund_distribution_follows_original": "退款预算归属跟随原消费，请修改原消费归属",
+    "automatic_item_not_found": "自动项不存在或无权访问",
+    "automatic_item_exists": "该邮箱和银行的自动项已存在"
   },
   "languageName": "简体中文",
   "metadata": {
@@ -558,5 +570,20 @@
     "possible_duplicate": "疑似重复，请核对后确认",
     "unknown": "需要人工处理",
     "original_consumption_required": "需要确认退款对应的原消费"
+  },
+  "automatic": {
+    "heading": "让消费自动记下来，退款由你确认。",
+    "intro": "按邮箱拉取邮件，按银行解析账单。普通消费自动入账，退款推荐原消费后由管理员审核。",
+    "add": "添加自动项",
+    "items": "自动记账",
+    "driversHelp": "邮箱类型负责连接与拉取，银行类型负责账单解析，各项独立配置和运行。",
+    "enabled": "定时拉取已开启",
+    "manual": "仅手动拉取",
+    "itemTypes": "QQ 邮箱 · 招商银行",
+    "schedule": "Cron：{cron}",
+    "configure": "配置自动项",
+    "empty": "还没有自动记账项",
+    "emptyHelp": "选择邮箱类型和银行类型，填写邮箱与授权码即可添加。",
+    "retry": "重新读取自动项"
   }
 }

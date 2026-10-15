@@ -104,6 +104,48 @@ def test_connection(email: str, code: str) -> str:
         return failure_code(error)
 
 
+def read_messages(client, senders, since, known_rows):
+    _, validity_data = client.response("UIDVALIDITY")
+    if not validity_data or not validity_data[0]:
+        raise imaplib.IMAP4.error("Missing UID validity")
+    validity = validity_data[0].decode()
+    known = {uid for namespace, uid in known_rows if namespace == validity}
+    from app.consumption.mailbox import cipher
+    since_text = None
+    if since:
+        month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[since.month - 1]
+        since_text = f"{since.day:02d}-{month}-{since.year}"
+    candidates = set()
+    for sender in senders:
+        status, found = client.uid("search", None, *( ("SINCE", since_text) if since_text else () ), "FROM", sender)
+        if status != "OK":
+            raise imaplib.IMAP4.error("Search failed")
+        candidates.update(uid.decode() for uid in (found[0] or b"").split())
+    messages = []
+    for uid in sorted(candidates - known, key=int)[:20]:
+        status, size_data = client.uid("fetch", uid, "(RFC822.SIZE)")
+        size_text = b" ".join(part for part in size_data if isinstance(part, bytes))
+        size = re.search(rb"RFC822.SIZE\s+(\d+)", size_text)
+        if status != "OK" or not size:
+            raise imaplib.IMAP4.error("Size lookup failed")
+        if int(size[1]) > 5 * 1024 * 1024:
+            messages.append((uid, "", "oversize"))
+            continue
+        status, parts = client.uid("fetch", uid, "(BODY.PEEK[])")
+        if status != "OK":
+            raise imaplib.IMAP4.error("Message fetch failed")
+        raw = next((part[1] for part in parts if isinstance(part, tuple)), b"")
+        if not raw or len(raw) > 5 * 1024 * 1024:
+            continue
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        # IMAP FROM is a substring search. Enforce exact addresses locally.
+        if parseaddr(str(message.get("From", "")))[1].lower() not in senders:
+            messages.append((uid, "", "filtered"))
+            continue
+        messages.append((uid, cipher().encrypt(raw).decode(), "pending_parse"))
+    return validity, messages
+
+
 def poll_one(organization_id: str, factory=SessionLocal) -> None:
     from app.consumption.mailbox import MailboxConnection, cipher
 
@@ -135,41 +177,7 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
     try:
         code = cipher().decrypt(encrypted.encode()).decode()
         client = open_mailbox(email, code)
-        _, validity_data = client.response("UIDVALIDITY")
-        if not validity_data or not validity_data[0]:
-            raise imaplib.IMAP4.error("Missing UID validity")
-        validity = validity_data[0].decode()
-        known = {uid for namespace, uid in known_rows if namespace == validity}
-        month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[since.month - 1]
-        since_text = f"{since.day:02d}-{month}-{since.year}"
-        candidates = set()
-        for sender in senders:
-            status, found = client.uid("search", None, "SINCE", since_text, "FROM", sender)
-            if status != "OK":
-                raise imaplib.IMAP4.error("Search failed")
-            candidates.update(uid.decode() for uid in (found[0] or b"").split())
-        messages = []
-        for uid in sorted(candidates - known, key=int)[:20]:
-            status, size_data = client.uid("fetch", uid, "(RFC822.SIZE)")
-            size_text = b" ".join(part for part in size_data if isinstance(part, bytes))
-            size = re.search(rb"RFC822.SIZE\s+(\d+)", size_text)
-            if status != "OK" or not size:
-                raise imaplib.IMAP4.error("Size lookup failed")
-            if int(size[1]) > 5 * 1024 * 1024:
-                messages.append((uid, "", "oversize"))
-                continue
-            status, parts = client.uid("fetch", uid, "(BODY.PEEK[])")
-            if status != "OK":
-                raise imaplib.IMAP4.error("Message fetch failed")
-            raw = next((part[1] for part in parts if isinstance(part, tuple)), b"")
-            if not raw or len(raw) > 5 * 1024 * 1024:
-                continue
-            message = BytesParser(policy=policy.default).parsebytes(raw)
-            # IMAP FROM is a substring search. Enforce exact addresses locally.
-            if parseaddr(str(message.get("From", "")))[1].lower() not in senders:
-                messages.append((uid, "", "filtered"))
-                continue
-            messages.append((uid, cipher().encrypt(raw).decode(), "pending_parse"))
+        validity, messages = read_messages(client, senders, since, known_rows)
         with factory() as db:
             # Serialize the short write with configuration changes, never with network I/O.
             locked = db.execute(update(MailboxConnection).where(
@@ -221,6 +229,8 @@ async def scheduler() -> None:
                 )))
             for organization_id in due:
                 await asyncio.to_thread(poll_one, organization_id)
+            from app.consumption.automatic import run_due
+            await asyncio.to_thread(run_due)
             from app.consumption.mail_parsing import parse_pending
             await asyncio.to_thread(parse_pending)
         except Exception:

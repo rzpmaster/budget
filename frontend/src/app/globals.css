@@ -83,3 +83,12 @@ select,.organization-switch select{vertical-align:middle}
 .refund-suggestion {display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:start;white-space:normal;padding:12px 14px;}
 .refund-suggestion.selected {border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary);background:var(--surface-soft);}
 .refund-suggestion small {color:var(--muted);line-height:1.6;}
+
+.automatic-item-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;}
+.automatic-item {padding:20px;border:1px solid var(--line);border-radius:9px;background:var(--surface);display:flex;flex-direction:column;gap:12px;}
+.automatic-item h4 {overflow-wrap:anywhere;}
+.automatic-item>.section-heading {margin:0;}
+.automatic-item>button {align-self:flex-start;margin-top:5px;}
+.modal>.mailbox-panel {border:0;padding:0;margin:0;background:transparent;box-shadow:none;}
+.modal:has(.mailbox-panel) {max-width:850px;}
+.mailbox-panel .form-grid:has(input[name=cron]) {grid-template-columns:1fr;}

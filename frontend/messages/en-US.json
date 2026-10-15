@@ -102,7 +102,7 @@
     "noMatchingTransactions": "No matching transactions",
     "noTransactionsThisYear": "No transactions this year",
     "addATransactionToBeginYouCanAllocateIt": "Add a transaction to begin. You can allocate it to a budget afterwards.",
-    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "Review imported transactions above to record spending. Manage the connection and retrieval schedule in Mailbox settings.",
+    "configureYourQQMailboxUsingMailboxSettingsAboveMail": "Select Automatic bookkeeping to manage retrieval, statement parsing and refund review.",
     "mailboxConnectionsAreManagedByAdministratorsMailSyncAnd": "Mailbox connections, retrieval and statement review are managed by administrators.",
     "deleteThisTransaction": "Delete this transaction?",
     "keep": "Keep",
@@ -120,7 +120,8 @@
     "deleteTransactionExplanation": "Delete this {type} of {amount}? It will be excluded from spending totals. Audit history is retained, and an administrator can restore the transaction.",
     "fullyRefunded": "Fully refunded ({amount} refunded)",
     "partiallyRefunded": "Partially refunded ({amount} refunded)",
-    "originalAmount": "Original amount: {amount}"
+    "originalAmount": "Original amount: {amount}",
+    "automaticBookkeeping": "Automatic bookkeeping"
   },
   "mailbox": {
     "reloadMailboxSettings": "Reload mailbox settings",
@@ -137,7 +138,7 @@
     "settingsAreSavedWithEncryptionConnectionTestingMailSync": "Settings are saved with encryption. Connection testing, mail sync and CMB parsing are not available yet. Saving does not start reading mail.",
     "mailboxSettingsSaved": "Mailbox settings saved.",
     "saving": "Saving…",
-    "saveMailboxSettings": "Save mailbox settings",
+    "saveMailboxSettings": "Save automation",
     "pollingSettings": "Scheduled polling",
     "enablePolling": "Enable scheduled polling",
     "pollingInterval": "Polling interval (minutes, 5–1440)",
@@ -145,7 +146,7 @@
     "senderFilter": "Sender addresses to process",
     "senderPlaceholder": "Enter one complete email address per line",
     "senderHelp": "Add up to 50 senders. Full email addresses are matched exactly; notes are for reference only.",
-    "pollingHelp": "Retrieval leaves read/unread flags unchanged. CMB HTML statements are parsed automatically; check and confirm transactions in Statement review. Attachments and unknown formats remain pending for manual handling.",
+    "pollingHelp": "Messages are retrieved in read-only mode and parsed by the selected bank. Expenses are recorded automatically; refunds offset original expenses after review on this page.",
     "verifiedAt": "Last successful connection test",
     "lastPull": "Last polling attempt",
     "nextPull": "Next poll (saved settings)",
@@ -165,7 +166,15 @@
     "pullNow": "Retrieve now",
     "pullHelp": "Manual retrieval uses saved settings. Save any changes first. It also works when scheduled polling is off; retrieval starts as soon as the job is submitted.",
     "pullQueued": "Retrieval queued. Waiting to start.",
-    "pullRunning": "Retrieving messages…"
+    "pullRunning": "Retrieving messages…",
+    "automaticSettings": "Automatic bookkeeping settings",
+    "mailProvider": "Mailbox provider",
+    "chooseProvider": "Select a mailbox provider",
+    "providerQQ": "QQ Mail",
+    "bankType": "Bank",
+    "chooseBank": "Select a bank",
+    "bankCMB": "China Merchants Bank",
+    "separateDrivers": "The mailbox provider controls connection and retrieval; the bank controls statement parsing. Initial retrieval includes matching historical messages without a start date."
   },
   "distribution": {
     "projectUnavailable": "Budget item unavailable",
@@ -391,7 +400,8 @@
     "dark": "Dark",
     "system": "System",
     "local": "Saved on this device; organization data is unchanged",
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "automatic": "Automatic spending & review"
   },
   "status": {
     "draft": "Budget not finalized",
@@ -439,7 +449,9 @@
     "refund_before_expense": "The refund date cannot precede the original expense.",
     "refund_exceeds_remaining": "The refund exceeds the remaining refundable amount.",
     "linked_refund_read_only": "Expenses with linked refunds retain their original facts and cannot be edited or deleted directly.",
-    "refund_distribution_follows_original": "Refund allocations follow the original expense. Change the original allocation instead."
+    "refund_distribution_follows_original": "Refund allocations follow the original expense. Change the original allocation instead.",
+    "automatic_item_not_found": "Automation not found or access denied.",
+    "automatic_item_exists": "An automation for this mailbox and bank already exists."
   },
   "languageName": "English",
   "metadata": {
@@ -558,5 +570,20 @@
     "possible_duplicate": "Possible duplicate; verify before confirming",
     "unknown": "Manual attention required",
     "original_consumption_required": "Link this refund to its original expense"
+  },
+  "automatic": {
+    "heading": "Record spending automatically. Review refunds yourself.",
+    "intro": "Retrieve messages by mailbox provider and parse statements by bank. Expenses are recorded automatically; administrators review refunds and suggested original expenses.",
+    "add": "Add automation",
+    "items": "Automatic bookkeeping",
+    "driversHelp": "Mailbox providers handle retrieval. Banks handle statement parsing. Each automation has its own settings and schedule.",
+    "enabled": "Scheduled retrieval enabled",
+    "manual": "Manual retrieval only",
+    "itemTypes": "QQ Mail · China Merchants Bank",
+    "schedule": "Cron: {cron}",
+    "configure": "Configure automation",
+    "empty": "No automations yet",
+    "emptyHelp": "Choose a mailbox provider and bank, then enter your email address and authorization code.",
+    "retry": "Reload automations"
   }
 }

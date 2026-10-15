@@ -87,7 +87,9 @@ def parse_cached(message_id: str, factory=SessionLocal):
         raw = None
         try:
             raw = cipher().decrypt(message.encrypted_source.encode())
-            result = parse_message(raw)
+            from app.consumption.automatic import AutomaticMailSource
+            source = db.get(AutomaticMailSource, message_id)
+            result = parse_message(raw, bank=source.bank if source else None)
         except InvalidToken:
             from app.consumption.parsers import ParseResult
             result = ParseResult(reason="decryption_failed")
