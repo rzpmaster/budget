@@ -1,0 +1,104 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.consumption.models import Consumption
+from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate
+from app.core.audit import record
+from app.core.database import get_db, utc_now
+from app.identity.access import administrator, can_edit_consumption, current_member
+from app.identity.models import Membership, Organization
+
+router = APIRouter(prefix="/api/v1/organizations/{organization_id}/consumptions",
+                   tags=["consumption"])
+
+
+def find(db: Session, actor: Membership, item_id: str, deleted: bool = False) -> Consumption:
+    item = db.scalar(select(Consumption).where(
+        Consumption.id == item_id, Consumption.organization_id == actor.organization_id,
+        Consumption.deleted_at.is_not(None) if deleted else Consumption.deleted_at.is_(None),
+    ))
+    if not item:
+        raise HTTPException(404, "消费不存在")
+    return item
+
+
+def authorize(actor: Membership, item: Consumption) -> None:
+    if not can_edit_consumption(actor, item.created_by):
+        raise HTTPException(403, "当前仅有只读权限")
+
+
+@router.get("", response_model=list[ConsumptionRead])
+def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+                            actor: Membership = Depends(current_member),
+                            db: Session = Depends(get_db)):
+    return db.scalars(select(Consumption).where(
+        Consumption.organization_id == actor.organization_id, Consumption.deleted_at.is_(None),
+    ).order_by(Consumption.occurred_on.desc(), Consumption.id).offset(offset).limit(limit)).all()
+
+
+@router.post("", response_model=ConsumptionRead, status_code=201)
+def create_consumption(payload: ConsumptionInput,
+                              actor: Membership = Depends(current_member),
+                              db: Session = Depends(get_db)):
+    organization = db.get(Organization, actor.organization_id)
+    occurred_on = payload.occurred_on or datetime.now(ZoneInfo(organization.timezone)).date()
+    item = Consumption(organization_id=actor.organization_id, created_by=actor.user_id,
+                       **payload.model_dump(exclude={"occurred_on", "currency"}),
+                       occurred_on=occurred_on, accounting_on=occurred_on,
+                       currency=payload.currency or organization.currency)
+    db.add(item)
+    db.flush()
+    record(db, actor.organization_id, actor.user_id, item.id, "consumption.create",
+           after=ConsumptionRead.model_validate(item).model_dump_json())
+    db.commit()
+    return item
+
+
+def change(db: Session, actor: Membership, item: Consumption, version: int,
+           values: dict, action: str) -> Consumption:
+    before = ConsumptionRead.model_validate(item).model_dump_json()
+    changed = db.execute(update(Consumption).where(
+        Consumption.id == item.id, Consumption.organization_id == actor.organization_id,
+        Consumption.version == version,
+    ).values(**values, version=Consumption.version + 1).execution_options(synchronize_session=False))
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "记录已被修改，请刷新后重试")
+    db.refresh(item)
+    record(db, actor.organization_id, actor.user_id, item.id, action, before=before,
+           after=ConsumptionRead.model_validate(item).model_dump_json())
+    db.commit()
+    return item
+
+
+@router.put("/{item_id}", response_model=ConsumptionRead)
+def edit_consumption(item_id: str, payload: ConsumptionUpdate,
+                           actor: Membership = Depends(current_member),
+                           db: Session = Depends(get_db)):
+    item = find(db, actor, item_id)
+    authorize(actor, item)
+    values = payload.model_dump(exclude={"version", "currency"})
+    values["currency"] = payload.currency or item.currency
+    values["accounting_on"] = payload.occurred_on
+    return change(db, actor, item, payload.version, values, "consumption.update")
+
+
+@router.delete("/{item_id}", status_code=204)
+def delete_consumption(item_id: str, version: int = Query(ge=1),
+                             actor: Membership = Depends(current_member),
+                             db: Session = Depends(get_db)):
+    item = find(db, actor, item_id)
+    authorize(actor, item)
+    change(db, actor, item, version, {"deleted_at": utc_now()}, "consumption.delete")
+
+
+@router.post("/{item_id}/restore", response_model=ConsumptionRead)
+def restore_consumption(item_id: str, version: int = Query(ge=1),
+                              actor: Membership = Depends(administrator),
+                              db: Session = Depends(get_db)):
+    item = find(db, actor, item_id, deleted=True)
+    return change(db, actor, item, version, {"deleted_at": None}, "consumption.restore")

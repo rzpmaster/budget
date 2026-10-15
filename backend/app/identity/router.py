@@ -1,0 +1,138 @@
+import hashlib
+import hmac
+import secrets
+from datetime import timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.audit import record
+from app.core.config import settings
+from app.core.database import get_db, utc_now
+from app.identity.access import (
+    COOKIE_NAME, administrator, check_origin, current_user, digest,
+)
+from app.identity.models import LoginSession, Membership, Organization, User
+
+router = APIRouter(prefix="/api/v1", tags=["identity"])
+
+
+class Credentials(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=12, max_length=200)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value.count("@") != 1 or any(char.isspace() for char in value):
+            raise ValueError("请输入有效邮箱")
+        local, domain = value.split("@")
+        if not local or not domain or "." not in domain:
+            raise ValueError("请输入有效邮箱")
+        return value
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    result = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000)
+    return f"{salt}:{result.hex()}"
+
+
+def issue_session(db: Session, user: User, response: Response) -> dict:
+    token = secrets.token_urlsafe(32)
+    db.add(LoginSession(token_hash=digest(token), user_id=user.id,
+                        expires_at=utc_now() + timedelta(hours=12)))
+    db.commit()
+    response.set_cookie(COOKIE_NAME, token, max_age=43200, httponly=True,
+                        samesite="lax", secure=settings.secure_cookies)
+    return {"id": user.id, "email": user.email}
+
+
+@router.post("/auth/register", status_code=201)
+def register(payload: Credentials, request: Request, response: Response,
+                   db: Session = Depends(get_db)):
+    check_origin(request)
+    user = User(email=payload.email, password_hash=hash_password(payload.password))
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "邮箱已注册") from None
+    return issue_session(db, user, response)
+
+
+@router.post("/auth/login")
+def login(payload: Credentials, request: Request, response: Response,
+                db: Session = Depends(get_db)):
+    check_origin(request)
+    user = db.scalar(select(User).where(User.email == payload.email))
+    stored = user.password_hash if user else hash_password("invalid-credentials")
+    candidate = hash_password(payload.password, stored.split(":")[0])
+    if not user or not hmac.compare_digest(stored, candidate):
+        raise HTTPException(401, "邮箱或密码错误")
+    return issue_session(db, user, response)
+
+
+@router.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return {"id": user.id, "email": user.email}
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request, response: Response, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    login = db.get(LoginSession, digest(request.cookies.get(COOKIE_NAME, "")))
+    db.delete(login)
+    db.commit()
+    response.delete_cookie(COOKIE_NAME)
+
+
+class OrganizationInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120, pattern=r"\S")
+
+
+@router.post("/organizations", status_code=201)
+def create_organization(payload: OrganizationInput, user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    organization = Organization(name=payload.name.strip())
+    db.add(organization)
+    db.flush()
+    db.add(Membership(organization_id=organization.id, user_id=user.id, role="admin"))
+    record(db, organization.id, user.id, organization.id, "organization.create")
+    db.commit()
+    return {"id": organization.id, "name": organization.name, "role": "admin",
+            "currency": organization.currency, "timezone": organization.timezone}
+
+
+@router.get("/organizations")
+def organizations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.execute(select(Organization, Membership).join(
+        Membership, Membership.organization_id == Organization.id,
+    ).where(Membership.user_id == user.id)).all()
+    return [{"id": org.id, "name": org.name, "currency": org.currency,
+             "timezone": org.timezone, "role": membership.role,
+             "consumption_access": membership.consumption_access} for org, membership in rows]
+
+
+class AccessInput(BaseModel):
+    consumption_access: Literal["read_only", "edit"]
+
+
+@router.put("/organizations/{organization_id}/members/{user_id}/consumption-access")
+def set_access(user_id: str, payload: AccessInput,
+                     actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    member = db.get(Membership, (actor.organization_id, user_id))
+    if not member:
+        raise HTTPException(404, "成员不存在")
+    before = member.consumption_access
+    member.consumption_access = payload.consumption_access
+    record(db, actor.organization_id, actor.user_id, user_id, "membership.access",
+           before=before, after=payload.model_dump_json())
+    db.commit()
+    return {"user_id": member.user_id, "consumption_access": member.consumption_access}
