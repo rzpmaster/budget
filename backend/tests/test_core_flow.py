@@ -412,7 +412,7 @@ def test_mailbox_polling_is_read_only_filtered_encrypted_and_idempotent(context,
     db.expire_all()
     messages = db.scalars(select(jobs.MailboxMessage)).all()
     assert len(messages) == 2
-    pending = next(row for row in messages if row.status == "pending_parse")
+    pending = next(row for row in messages if row.status == "unsupported")
     assert "Private statement" not in pending.encrypted_source
     assert b"Private statement" in mailbox.cipher().decrypt(pending.encrypted_source.encode())
     assert next(row for row in messages if row.status == "filtered").encrypted_source == ""

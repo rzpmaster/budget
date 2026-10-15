@@ -111,7 +111,7 @@ def public(connection: MailboxConnection | None, options=None, pending=0, schedu
             "version": connection.version if connection else 0,
             "host": "imap.qq.com", "port": 993, "tls": True,
             "status": "connected" if options and options.verified_at else "configured_unverified" if connection else "not_configured",
-            "sync_available": True, "parsing_available": False,
+            "sync_available": True, "parsing_available": True,
             "polling_enabled": options.enabled if options else False,
             "interval_minutes": options.interval_minutes if options else 30,
             "cron": schedule.cron if schedule else DEFAULT_CRON,

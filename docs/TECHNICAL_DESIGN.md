@@ -84,3 +84,7 @@ SQLite 会丢失数据库时间的时区标记，预算响应统一补回 UTC，
 月份名称统一通过 `src/i18n/months.ts` 按 locale 格式化：英文完整月份为 January、February，紧凑标签为 Jan、Feb；只有表示月份数量时才使用 month/months。提示语使用完整 ICU 消息，禁止按中文片段拼接英文。英文预算项目统一称 budget item，定档称 finalize，预算外支出称 unbudgeted spending。
 
 邮箱计划采用五字段 Cron（默认 `0 0 1 * *`），按组织时区计算并以 UTC 保存下次执行时间。升级新增 mailbox_schedules 表，旧间隔计划迁移为每月 1 日，保留启用状态、邮箱凭据及发件人。发件人按地址和可选备注保存，兼容旧字符串地址；匹配仅使用地址。立即拉取接口仅限管理员，使用已保存配置、校验版本并持久化排队状态，响应后后台立即执行，调度器负责恢复未执行请求。手动与定时共用租约和去重逻辑，关闭定时不影响手动执行。
+
+### 邮件解析与审核
+
+解析器注册表独立于预算与分发模块。首版 CmbParser 1.0.0 基于实际 CMB HTML 表头和逐行独立 table 结构，MIME 解码后本地解析，绝不加载邮件远程资源。年月使用账单明确周期推导，缺失则保留待确认。新增 bank_accounts、mail_statements、statement_transactions 表；原始缓存通过 message_id → statement_id → transaction → consumption_id 追溯。解析事务按邮件状态条件更新领取任务，写入与完成状态同一事务提交，异常回滚可恢复；已解析邮件重复提交不重复入账。跨邮件按尾号、日期、币种、金额、类型、摘要计算指纹，仅标记疑似重复，不静默删除。新解析器所有候选先人工审核；还款为 non_consumption，退款须选择 accounting_on，只有审核确认才生成 source=mail 的 confirmed 消费。接口仅管理员可见，金融账户目前仅组织共有，私有账户及其授权尚未开放。接口使用版本条件更新，审核异常回滚，消费生成与来源关联、审计同一事务提交；预算分发仍独立进行。盖章附件与未知格式保留 unsupported 及脱敏原因，不臆测明细。

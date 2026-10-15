@@ -184,6 +184,8 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
                     uid_validity=validity, uid=uid, encrypted_source=source, status=state))
                 imported += state == "pending_parse"
             db.commit()
+        from app.consumption.mail_parsing import parse_pending
+        parse_pending(organization_id, factory)
     except Exception as error:
         result = failure_code(error) if isinstance(error, (OSError, imaplib.IMAP4.error, InvalidToken, ValueError)) else "sync_failed"
         imported = 0
@@ -219,6 +221,8 @@ async def scheduler() -> None:
                 )))
             for organization_id in due:
                 await asyncio.to_thread(poll_one, organization_id)
+            from app.consumption.mail_parsing import parse_pending
+            await asyncio.to_thread(parse_pending)
         except Exception:
             logging.getLogger(__name__).warning("Mailbox polling cycle failed; retrying in 30 seconds.")
         await asyncio.sleep(30)
