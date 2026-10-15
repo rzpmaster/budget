@@ -1,6 +1,6 @@
 # 予算
 
-按组织管理年度预算与实际消费，重建需求见 [REQUIREMENTS.md](REQUIREMENTS.md)，模块边界见 [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md)。
+按组织管理年度预算与实际消费，重建需求见 [需求文档](docs/REQUIREMENTS.md)，模块边界见 [技术设计](docs/TECHNICAL_DESIGN.md)。
 
 ## 当前开发进度
 
@@ -57,6 +57,23 @@
 年度项目状态使用精确金额判断：实际大于预算为 `over`，达到 80% 且未超过预算为 `warning`，使用率只用于展示，不用四舍五入后的百分比判定超支。月度状态独立使用 `above`、`near`、`below`、`unplanned` 等提示。`signal` 同时包含 `code`、中文 `label` 和图标名称 `icon`，尚未接入前端图形界面。
 
 ## 本地运行
+
+项目根目录提供 PowerShell 启动脚本（也可从其他工作目录通过脚本绝对路径调用）：
+
+```powershell
+# 首次使用：创建 backend/.venv 并安装后端依赖
+.\scripts\start.ps1 -Install
+
+# 后续启动，可选开启开发热重载
+.\scripts\start.ps1 -Reload
+
+# 自定义端口或 Python 可执行文件
+.\scripts\start.ps1 -Port 8010 -PythonPath 'C:\path\to\python.exe'
+```
+
+脚本优先使用项目虚拟环境，否则使用 PATH 中的 Python；要求 Python 3.12+。它从 `backend` 启动，首次自动复制 `.env.example` 为 `.env`，初始化缺失数据表，再以前台方式启动 API，按 Ctrl+C 停止。已有 `.env` 不会覆盖；只有显式指定 `-Install` 才安装依赖。当前尚无前端，因此脚本只启动后端。
+
+也可手工运行：
 
 需要 Python 3.12+，在 `backend` 目录执行：
 
