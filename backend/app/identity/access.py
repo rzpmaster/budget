@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db, utc_now
-from app.identity.models import LoginSession, Membership, User
+from app.identity.models import LoginSession, Membership, User, Organization
 
 COOKIE_NAME = "yusuan_session"
 
@@ -37,7 +37,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 def current_member(organization_id: str, user: User = Depends(current_user),
                    db: Session = Depends(get_db)) -> Membership:
     member = db.get(Membership, (organization_id, user.id))
-    if not member:
+    organization = db.get(Organization, organization_id)
+    if not member or not organization or organization.deleted_at is not None:
         raise HTTPException(403, "无权访问此组织")
     return member
 

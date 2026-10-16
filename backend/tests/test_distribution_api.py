@@ -16,8 +16,11 @@ from test_core_flow import client, context, organization, register  # noqa: F401
 async def fixture_data(api):
     path, budget = await setup(api)
     budget, first = await add(api, path, budget, "日常餐饮", "100")
-    budget, parent = await add(api, path, budget, "旅行", None)
-    budget, child = await add(api, path, budget, "旅行餐饮", "100", parent["id"])
+    tagged = await api.post(f"{path}/{budget['id']}/tags", json={"version": budget["version"], "name": "旅行", "color": "#416d5c"})
+    assert tagged.status_code == 201
+    budget = tagged.json()
+    parent = budget["tags"][0]
+    budget, child = await add(api, path, budget, "旅行餐饮", "100", tag_ids=[parent["id"]])
     url = f"{path}/{budget['id']}"
     locked = await api.post(f"{url}/lock", json={"version": budget["version"]})
     assert locked.status_code == 200, locked.text
@@ -69,13 +72,13 @@ def test_manual_reassignment_outside_and_clear_preserve_facts_and_budget(context
     asyncio.run(scenario())
 
 
-def test_draft_wrong_year_currency_nonleaf_and_stale_budget_rejected(context):
+def test_draft_wrong_year_currency_tag_target_and_stale_budget_rejected(context):
     application, db = context
 
     async def scenario():
         async with client(application) as api:
             data = await fixture_data(api)
-            assert (await api.put(data["path"], json=assignment(data, target="parent"))).status_code == 422
+            assert (await api.put(data["path"], json=assignment(data, target="parent"))).status_code == 404
             assert (await api.put(data["path"], json=assignment(data, budget_version=1))).status_code == 409
             assert (await api.put(data["path"], json=assignment(data, item_id="missing"))).status_code == 404
             budgets_path = data["budget_path"].rsplit("/", 1)[0]
@@ -112,8 +115,8 @@ def test_inactive_or_unconfirmed_consumptions_do_not_enter_projects(context):
                 assert (await api.get(data["path"])).json()["total"] == 0
             item.status = "confirmed"
             db.commit()
-            correction = await api.post(f"{data['budget_path']}/corrections/{data['parent']['id']}", json={
-                "version": data["budget"]["version"], "name": "旅行", "amount": None,
+            correction = await api.post(f"{data['budget_path']}/corrections/{data['child']['id']}", json={
+                "version": data["budget"]["version"], "name": "旅行餐饮", "amount": "100",
                 "active": False, "reason": "停止使用", "confirmed": True,
             })
             assert correction.status_code == 200

@@ -35,7 +35,6 @@ class Allocation(Input):
 class ItemFields(Input):
     name: str = Field(min_length=1, max_length=120)
     amount: Money | None = None
-    color: str = Field(default="#395f6b", pattern=r"^#[0-9a-fA-F]{6}$")
     icon: str = Field(default="circle", min_length=1, max_length=40)
     description: str = Field(default="", max_length=4000)
     active: bool = True
@@ -43,10 +42,12 @@ class ItemFields(Input):
 
 class ItemCreate(ItemFields, Version):
     allocations: list[Allocation] = Field(default_factory=list, max_length=12)
+    tag_ids: list[str] = Field(default_factory=list, max_length=50)
 
 
 class ItemUpdate(ItemCreate):
     allocations: list[Allocation] | None = Field(default=None, max_length=12)
+    tag_ids: list[str] | None = Field(default=None, max_length=50)
 
 
 class AllocationsUpdate(Version):
@@ -64,25 +65,31 @@ class Correction(ItemUpdate):
     reason: str = Field(min_length=1, max_length=1000)
 
 
-class OrderGroup(Input):
-    parent_id: str | None = None
-    item_ids: list[str] = Field(max_length=1000)
-
-
-class Reorder(Version):
-    groups: list[OrderGroup] = Field(min_length=1, max_length=1000)
-
-
 class CopyBudget(BudgetCreate):
     source_version: int = Field(ge=1)
 
 
 class ItemRead(ItemFields):
+    color: str
     id: str
     parent_id: str | None
     sort_order: int
     effective_amount: Decimal | None
     allocations: list[Allocation]
+    tags: list["TagRead"] = Field(default_factory=list)
+
+
+class TagFields(Input):
+    name: str = Field(min_length=1, max_length=120)
+    color: str = Field(default="#416d5c", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class TagWrite(TagFields, Version):
+    pass
+
+
+class TagRead(TagFields):
+    id: str
 
 
 class BudgetRead(BudgetCreate):
@@ -92,3 +99,4 @@ class BudgetRead(BudgetCreate):
     locked_at: datetime | None
     items: list[ItemRead]
     total: Decimal | None
+    tags: list[TagRead] = Field(default_factory=list)

@@ -1,4 +1,5 @@
 "use client";
+import {LedgerSettings} from "./ledger-settings";
 import {useTranslations} from "next-intl";
 import { useWorkspace } from "@/shared/context";
 import { useAction, useLoad } from "@/shared/hooks";
@@ -8,7 +9,7 @@ import type { Member } from "@/shared/types";
 export function IdentityView() {
     const text = useTranslations("identity");
     const { organization } = useWorkspace();
-    return <><div className="section-intro"><p>ORGANIZATION & ACCESS</p><h2>{text("aSharedLedgerClearPermissions")}</h2><span>{text("organizationBudgetScope", {name: organization.name})}</span></div>{organization.role === "admin" ? <Members /> : <section className="panel"><h3>{text("yourOrganizationPermissions")}</h3><p>{text("youCanManageYourOwnTransactionsAndAddClassification")}<b>{organization.consumption_access === "edit" ? text("editableIncludingSoftDeletion") : text("readOnly")}</b>。</p><p className="muted">{text("administratorsManageBudgetsRestoreDeletedRecordsAndMaintainOrganization")}</p></section>}<div className="notice"><span>{text("emailInvitationsAndRuleManagementAreStillInDevelopment")}</span></div></>;
+    return <><div className="section-intro"><p>ORGANIZATION & ACCESS</p><h2>{text("aSharedLedgerClearPermissions")}</h2><span>{text("organizationBudgetScope", {name: organization.name})}</span></div>{organization.role === "admin" ? <LedgerSettings><Members /></LedgerSettings> : <section className="panel"><h3>{text("yourOrganizationPermissions")}</h3><p>{text("youCanManageYourOwnTransactionsAndAddClassification")}<b>{organization.consumption_access === "edit" ? text("editableIncludingSoftDeletion") : text("readOnly")}</b>。</p><p className="muted">{text("administratorsManageBudgetsRestoreDeletedRecordsAndMaintainOrganization")}</p></section>}</>;
 }
 function Members() {
     const text = useTranslations("identity");

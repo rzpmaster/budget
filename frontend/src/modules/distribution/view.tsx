@@ -22,8 +22,8 @@ export function DistributionView() {
     const budgets = useLoad<Budget[]>(`${base}/budgets`, revision);
     const budget = budgets.data?.find(value => value.year === year);
     const locked = budget?.status === "locked";
-    const leaves = budget?.items.filter(item => item.active && !budget.items.some(child => child.parent_id === item.id) && (!item.parent_id || budget.items.find(parent => parent.id === item.parent_id)?.active)) ?? [];
-    const label = (id: string) => { const item = budget?.items.find(value => value.id === id); const parent = budget?.items.find(value => value.id === item?.parent_id); return item ? `${parent ? `${parent.name} / ` : ""}${item.name}` : text("projectUnavailable"); };
+    const leaves = budget?.items.filter(item => item.active) ?? [];
+    const label = (id: string) => { const item = budget?.items.find(value => value.id === id); return item ? item.name : text("projectUnavailable"); };
     const canEdit = (row: Distribution) => organization.role === "admin" || row.consumption.created_by === user.id || organization.consumption_access === "edit";
     function payload(row: Distribution, target: string) {
         return { consumption_id: row.consumption.id, version: row.consumption.version, state: target === "unclassified" ? "unclassified" : target === "outside" ? "outside" : "project", ...(target !== "unclassified" ? { budget_id: budget?.id, budget_version: budget?.version } : {}), ...(target !== "unclassified" && target !== "outside" ? { item_id: target } : {}) };

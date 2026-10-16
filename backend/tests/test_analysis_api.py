@@ -32,7 +32,7 @@ async def distribute(api, data, item, state="project", target="child"):
     return result.json()["consumption"]
 
 
-def test_net_partitions_parent_rollup_pending_and_read_only(context):
+def test_net_partitions_flat_projects_pending_and_read_only(context):
     application, db = context
 
     async def scenario():
@@ -63,9 +63,9 @@ def test_net_partitions_parent_rollup_pending_and_read_only(context):
             assert sum(Decimal(totals[key]) for key in ["project_net", "outside_net", "unclassified_net"]) == Decimal(totals["net"])
             assert Decimal(overview["budget"]["planned"]) == 200
             assert Decimal(overview["budget"]["assigned_actual"]) == 25
-            parent = next(item for item in overview["items"] if item["id"] == data["parent"]["id"])
             child = next(item for item in overview["items"] if item["id"] == data["child"]["id"])
-            assert Decimal(parent["actual"]) == Decimal(child["actual"]) == 25
+            assert Decimal(child["actual"]) == 25
+            assert all(item["parent_id"] is None for item in overview["items"])
             assert overview["selected_month"] == totals
             assert sum(Decimal(row["totals"]["net"]) for row in overview["months"]) == Decimal(totals["net"])
             assert len(db.scalars(select(AuditEvent)).all()) == before_audits
@@ -154,7 +154,7 @@ def test_no_budget_draft_and_currency_scoping(context):
     asyncio.run(scenario())
 
 
-def test_drilldown_parent_children_matches_totals_and_excludes_unconfirmed(context):
+def test_drilldown_flat_project_matches_totals_and_excludes_unconfirmed(context):
     application, db = context
 
     async def scenario():
@@ -168,13 +168,13 @@ def test_drilldown_parent_children_matches_totals_and_excludes_unconfirmed(conte
             db.get(Consumption, pending["id"]).status = "pending"
             db.commit()
             url = endpoint(data) + "/consumptions"
-            params = {"year": 2027, "month": 8, "item_id": data["parent"]["id"]}
+            params = {"year": 2027, "month": 8, "item_id": data["child"]["id"]}
             page = (await api.get(url, params=params)).json()
             assert page["total"] == 2
             net = sum(Decimal(row["amount"]) * (-1 if row["kind"] == "refund" else 1) for row in page["items"])
             assert net == 15
             result = (await api.get(endpoint(data) + "/overview", params={"year": 2027, "month": 8})).json()
-            parent = next(item for item in result["items"] if item["id"] == data["parent"]["id"])
+            parent = next(item for item in result["items"] if item["id"] == data["child"]["id"])
             assert Decimal(parent["monthly_actual"]) == net
             assert len((await api.get(url, params={**params, "limit": 1})).json()["items"]) == 1
             assert (await api.get(url, params={"year": 2027, "state": "outside"})).json()["total"] == 1

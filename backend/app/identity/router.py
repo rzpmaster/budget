@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import secrets
-from datetime import timedelta
+from datetime import timedelta, UTC
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,7 +16,7 @@ from app.core.database import get_db, utc_now
 from app.identity.access import (
     COOKIE_NAME, administrator, check_origin, current_user, digest,
 )
-from app.identity.models import LoginSession, Membership, Organization, User
+from app.identity.models import LoginSession, Membership, Organization, User, Invitation
 
 router = APIRouter(prefix="/api/v1", tags=["identity"])
 
@@ -114,7 +114,7 @@ def create_organization(payload: OrganizationInput, user: User = Depends(current
 def organizations(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.execute(select(Organization, Membership).join(
         Membership, Membership.organization_id == Organization.id,
-    ).where(Membership.user_id == user.id)).all()
+    ).where(Membership.user_id == user.id, Organization.deleted_at.is_(None))).all()
     return [{"id": org.id, "name": org.name, "currency": org.currency,
              "timezone": org.timezone, "role": membership.role,
              "consumption_access": membership.consumption_access} for org, membership in rows]
@@ -185,3 +185,86 @@ def set_access(user_id: str, payload: AccessInput,
            before=before, after=payload.model_dump_json())
     db.commit()
     return {"user_id": member.user_id, "consumption_access": member.consumption_access}
+
+
+@router.put("/organizations/{organization_id}")
+def rename_organization(payload: OrganizationInput, actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    organization = db.get(Organization, actor.organization_id)
+    before = organization.name
+    organization.name = payload.name.strip()
+    record(db, actor.organization_id, actor.user_id, organization.id, "organization.rename", before=before, after=organization.name)
+    db.commit()
+    return {"id": organization.id, "name": organization.name}
+
+
+class DeleteOrganizationInput(BaseModel):
+    confirmation: str = Field(max_length=120)
+
+
+@router.delete("/organizations/{organization_id}", status_code=204)
+def delete_organization(payload: DeleteOrganizationInput, actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    from app.consumption.automatic import AutomaticItem
+    from app.consumption.mailbox_jobs import MailboxPolling, MailboxSchedule
+    db.execute(update(Organization).where(Organization.id == actor.organization_id).values(name=Organization.name))
+    organization = db.get(Organization, actor.organization_id)
+    if payload.confirmation != organization.name:
+        raise HTTPException(422, "ledger_confirmation_mismatch")
+    organization.deleted_at = utc_now()
+    db.execute(update(AutomaticItem).where(AutomaticItem.organization_id == actor.organization_id).values(
+        enabled=False, requested=False, next_run_at=None, lease_until=None, lease_token=None, version=AutomaticItem.version + 1))
+    db.execute(update(MailboxPolling).where(MailboxPolling.organization_id == actor.organization_id).values(enabled=False, next_run_at=None, lease_until=None, lease_token=None))
+    from app.consumption.mailbox import MailboxConnection
+    db.execute(update(MailboxConnection).where(MailboxConnection.organization_id == actor.organization_id).values(version=MailboxConnection.version + 1))
+    db.execute(update(MailboxSchedule).where(MailboxSchedule.organization_id == actor.organization_id).values(requested=False))
+    record(db, actor.organization_id, actor.user_id, organization.id, "organization.delete")
+    db.commit()
+
+
+class InvitationInput(BaseModel):
+    email: str = Field(max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        return Credentials.normalize_email(value)
+
+
+@router.post("/organizations/{organization_id}/invitations", status_code=201)
+def invite_member(payload: InvitationInput, actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    token = secrets.token_urlsafe(32)
+    invitation = Invitation(organization_id=actor.organization_id, email=payload.email,
+        token_hash=digest(token), invited_by=actor.user_id, expires_at=utc_now() + timedelta(days=7))
+    db.add(invitation)
+    db.flush()
+    record(db, actor.organization_id, actor.user_id, invitation.id, "membership.invite")
+    db.commit()
+    return {"token": token, "email": invitation.email, "expires_at": invitation.expires_at}
+
+
+class AcceptInvitationInput(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+@router.post("/invitations/accept")
+def accept_invitation(payload: AcceptInvitationInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    invitation = db.scalar(select(Invitation).where(Invitation.token_hash == digest(payload.token)))
+    if not invitation or invitation.email != user.email or invitation.expires_at.replace(tzinfo=UTC) <= utc_now():
+        raise HTTPException(422, "invalid_invitation")
+    organization = db.get(Organization, invitation.organization_id)
+    if not organization or organization.deleted_at is not None:
+        raise HTTPException(422, "invalid_invitation")
+    locked = db.execute(update(Organization).where(Organization.id == organization.id, Organization.deleted_at.is_(None)).values(name=Organization.name))
+    if locked.rowcount != 1:
+        raise HTTPException(422, "invalid_invitation")
+    if invitation.accepted_at is not None:
+        raise HTTPException(409, "invitation_used")
+    member = db.get(Membership, (organization.id, user.id))
+    if not member:
+        db.add(Membership(organization_id=organization.id, user_id=user.id, role="member", consumption_access="read_only"))
+    changed = db.execute(update(Invitation).where(Invitation.id == invitation.id, Invitation.accepted_at.is_(None)).values(accepted_at=utc_now()))
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "invitation_used")
+    record(db, organization.id, user.id, invitation.id, "membership.invitation.accept")
+    db.commit()
+    return {"organization_id": organization.id}

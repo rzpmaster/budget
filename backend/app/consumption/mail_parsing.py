@@ -119,6 +119,7 @@ def parse_cached(message_id: str, factory=SessionLocal):
         # Hold the short database transaction throughout local parsing. No network requests.
         claimed = db.execute(update(MailboxMessage).where(
             MailboxMessage.id == message_id,
+            MailboxMessage.organization_id.in_(select(Organization.id).where(Organization.deleted_at.is_(None))),
             MailboxMessage.status.in_(("pending_parse", "parse_queued")),
         ).values(status="parsing"))
         if claimed.rowcount != 1:
@@ -185,7 +186,7 @@ def parse_cached(message_id: str, factory=SessionLocal):
 
 def parse_pending(organization_id: str | None = None, factory=SessionLocal):
     with factory() as db:
-        query = select(MailboxMessage.id).where(MailboxMessage.status.in_(("pending_parse", "parse_queued")))
+        query = select(MailboxMessage.id).where(MailboxMessage.status.in_(("pending_parse", "parse_queued")), MailboxMessage.organization_id.in_(select(Organization.id).where(Organization.deleted_at.is_(None))))
         if organization_id:
             query = query.where(MailboxMessage.organization_id == organization_id)
         ids = list(db.scalars(query.order_by(MailboxMessage.id).limit(50)))
@@ -461,7 +462,7 @@ def apply_review(transaction_id, payload, actor, db, automatic=False):
 
 def auto_confirm_pending(organization_id=None, factory=SessionLocal):
     with factory() as db:
-        query = select(StatementTransaction).where(StatementTransaction.status == "pending", StatementTransaction.statement_id.in_(select(MailStatement.id).where(MailStatement.message_id.not_in(select(MailDeletion.message_id)))))
+        query = select(StatementTransaction).where(StatementTransaction.organization_id.in_(select(Organization.id).where(Organization.deleted_at.is_(None))), StatementTransaction.status == "pending", StatementTransaction.statement_id.in_(select(MailStatement.id).where(MailStatement.message_id.not_in(select(MailDeletion.message_id)))))
         if organization_id:
             query = query.where(StatementTransaction.organization_id == organization_id)
         rows = list(db.scalars(query.order_by(StatementTransaction.id)))

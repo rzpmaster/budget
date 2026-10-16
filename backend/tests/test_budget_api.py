@@ -31,7 +31,7 @@ async def add(api, path, budget, name="餐饮", amount="1200", parent=None, **ex
     return result, next(item for item in result["items"] if item["name"] == name)
 
 
-def test_lock_requires_positive_known_amounts_and_rolls_back(context):
+def test_lock_allows_zero_but_requires_known_amounts_and_rolls_back(context):
     application, db = context
 
     async def scenario():
@@ -50,71 +50,53 @@ def test_lock_requires_positive_known_amounts_and_rolls_back(context):
             })
             assert changed.status_code == 200
             assert Decimal(changed.json()["items"][0]["amount"]) == 0
-            assert (await api.post(f"{url}/lock", json={"version": 3})).status_code == 422
-            assert (await api.get(url)).json()["status"] == "draft"
-
-    asyncio.run(scenario())
-
-
-def test_parent_totals_two_levels_and_months_migration(context):
-    application, _ = context
-
-    async def scenario():
-        async with client(application) as api:
-            path, budget = await setup(api)
-            budget, root = await add(api, path, budget, "旅行", "100", allocations=[
-                {"month": 8, "amount": "100"},
-            ])
-            url = f"{path}/{budget['id']}"
-            request = {"version": 2, "name": "住宿", "amount": "100"}
-            assert (await api.post(f"{url}/items/{root['id']}/children", json=request)).status_code == 422
-            response = await api.post(f"{url}/items/{root['id']}/children?inherit_allocations=true",
-                                      json=request)
-            assert response.status_code == 201, response.text
-            budget = response.json()
-            parent = next(item for item in budget["items"] if item["id"] == root["id"])
-            child = next(item for item in budget["items"] if item["parent_id"] == root["id"])
-            assert parent["allocations"] == []
-            assert child["allocations"][0]["month"] == 8
-            assert Decimal(budget["total"]) == 100
-            extra = {"version": 3, "name": "交通", "amount": "1"}
-            assert (await api.post(f"{url}/items/{root['id']}/children", json=extra)).status_code == 422
-            assert (await api.post(f"{url}/items/{child['id']}/children", json=extra)).status_code == 422
-            lowered = await api.put(f"{url}/items/{root['id']}", json={
-                "version": 3, "name": "旅行", "amount": "99",
-            })
-            assert lowered.status_code == 422
             locked = await api.post(f"{url}/lock", json={"version": 3})
-            assert locked.status_code == 200 and locked.json()["status"] == "locked"
+            assert locked.status_code == 200
+            assert locked.json()["status"] == "locked" and Decimal(locked.json()["total"]) == 0
+            analysis = path.replace("/budgets", "/analysis/overview")
+            idle = (await api.get(analysis, params={"year": 2027})).json()
+            assert idle["budget"]["signal"]["code"] == "idle"
+            assert idle["items"][0]["usage_percent"] is None
+            assert idle["items"][0]["signal"]["code"] == "idle"
+            consumption = await api.post(path.replace("/budgets", "/consumptions"), json={"amount": "5", "occurred_on": "2027-01-01"})
+            assert consumption.status_code == 201
+            assigned = await api.put(path.replace("/budgets", "/distribution"), json={
+                "consumption_id": consumption.json()["id"], "version": 1, "state": "project",
+                "budget_id": budget["id"], "budget_version": locked.json()["version"], "item_id": root["id"],
+            })
+            assert assigned.status_code == 200, assigned.text
+            over = (await api.get(analysis, params={"year": 2027})).json()
+            assert over["budget"]["signal"]["code"] == "over"
+            assert over["items"][0]["signal"]["code"] == "over"
+            assert Decimal(over["items"][0]["remaining"]) == -5
+            assert over["items"][0]["usage_percent"] is None
 
     asyncio.run(scenario())
 
 
-def test_auto_sum_zero_cap_and_duplicate_names(context):
+def test_flat_projects_reject_children_without_changing_months(context):
     application, _ = context
-
     async def scenario():
         async with client(application) as api:
             path, budget = await setup(api)
-            budget, root = await add(api, path, budget, "旅行", None)
-            budget, child = await add(api, path, budget, "住宿", "100", root["id"])
+            budget, item = await add(api, path, budget, "住宿", "100", allocations=[{"month": 8, "amount": "100"}])
             url = f"{path}/{budget['id']}"
-            assert Decimal(budget["total"]) == 100
-            assert next(item for item in budget["items"] if item["id"] == root["id"])["amount"] is None
-            duplicate = {"version": 3, "name": "住宿", "amount": "50"}
-            assert (await api.post(f"{url}/items/{root['id']}/children", json=duplicate)).status_code == 422
-            budget, other = await add(api, path, budget, "日常", "100")
-            budget, _ = await add(api, path, budget, "住宿", "30", other["id"])
-            budget, zero = await add(api, path, budget, "待定", "0")
-            assert (await api.post(f"{url}/items/{zero['id']}/children", json={
-                "version": budget["version"], "name": "交通", "amount": "1",
-            })).status_code == 422
-            deleted = await api.post(f"{url}/items/{zero['id']}/delete",
-                                     json={"version": budget["version"]})
-            assert deleted.status_code == 200
-            locked = await api.post(f"{url}/lock", json={"version": deleted.json()["version"]})
-            assert locked.status_code == 200, locked.text
+            result = await api.post(f"{url}/items/{item['id']}/children", json={"version": budget["version"], "name": "不支持子项目"})
+            assert result.status_code == 422
+            assert (await api.get(url)).json() == budget
+            assert (await api.post(f"{url}/lock", json={"version": budget["version"]})).status_code == 200
+    asyncio.run(scenario())
 
+
+def test_flat_duplicate_names_rejected_without_partial_write(context):
+    application, _ = context
+    async def scenario():
+        async with client(application) as api:
+            path, budget = await setup(api)
+            budget, item = await add(api, path, budget, "住宿", "100")
+            result = await api.post(f"{path}/{budget['id']}/items", json={"version": budget["version"], "name": "住宿", "amount": "50"})
+            assert result.status_code == 422
+            assert (await api.get(f"{path}/{budget['id']}")).json() == budget
     asyncio.run(scenario())
 
 
@@ -179,7 +161,6 @@ def test_locked_budget_rejects_all_normal_mutations_and_requires_audited_correct
                 ("put", f"/items/{item['id']}/allocations", {"version": 3, "allocations": []}),
                 ("post", f"/items/{item['id']}/delete", {"version": 3}),
                 ("post", f"/items/{item['id']}/allocation-preset", {"version": 3, "mode": "even"}),
-                ("put", "/order", {"version": 3, "groups": [{"item_ids": [item["id"]]}]}),
                 ("put", "", {"version": 3, "year": 2027, "name": "改名"}),
             ]
             for method, suffix, payload in operations:
@@ -192,7 +173,7 @@ def test_locked_budget_rejects_all_normal_mutations_and_requires_audited_correct
                 **correction, "confirmed": False,
             })).status_code == 422
             assert (await api.post(f"{url}/corrections/{item['id']}", json={
-                **correction, "amount": "0",
+                **correction, "amount": "-1",
             })).status_code == 422
             response = await api.post(f"{url}/corrections/{item['id']}", json=correction)
             assert response.status_code == 200, response.text
@@ -215,8 +196,11 @@ def test_copy_preserves_structure_is_independent_and_does_not_modify_locked_sour
     async def scenario():
         async with client(application) as api:
             path, budget = await setup(api)
-            budget, root = await add(api, path, budget, "旅行", None)
-            budget, child = await add(api, path, budget, "住宿", "100", root["id"],
+            result = await api.post(f"{path}/{budget['id']}/tags", json={"version": budget["version"], "name": "旅行", "color": "#416d5c"})
+            assert result.status_code == 201
+            budget = result.json()
+            tag = budget["tags"][0]
+            budget, child = await add(api, path, budget, "住宿", "100", tag_ids=[tag["id"]],
                                       allocations=[{"month": 8, "amount": "100"}])
             url = f"{path}/{budget['id']}"
             source = (await api.post(f"{url}/lock", json={"version": 3})).json()
@@ -226,6 +210,8 @@ def test_copy_preserves_structure_is_independent_and_does_not_modify_locked_sour
             assert copied.status_code == 201, copied.text
             target = copied.json()
             assert target["status"] == "draft" and target["version"] == 1
+            assert target["tags"][0]["id"] != tag["id"]
+            assert target["items"][0]["tags"][0]["name"] == "旅行"
             assert target["items"][0]["id"] not in {item["id"] for item in source["items"]}
             assert next(item for item in target["items"] if item["name"] == "住宿")["allocations"]
             assert (await api.get(url)).json() == source
@@ -244,36 +230,6 @@ def test_copy_preserves_structure_is_independent_and_does_not_modify_locked_sour
 
     asyncio.run(scenario())
 
-
-def test_reorder_cross_group_cap_and_stale_version(context):
-    application, _ = context
-
-    async def scenario():
-        async with client(application) as api:
-            path, budget = await setup(api)
-            budget, first = await add(api, path, budget, "旅行", None)
-            budget, child = await add(api, path, budget, "住宿", "100", first["id"])
-            budget, second = await add(api, path, budget, "日常", "50")
-            url = f"{path}/{budget['id']}"
-            payload = {"version": 4, "groups": [
-                {"parent_id": first["id"], "item_ids": []},
-                {"parent_id": second["id"], "item_ids": [child["id"]]},
-            ]}
-            assert (await api.put(f"{url}/order", json=payload)).status_code == 422
-            assert (await api.get(url)).json() == budget
-            updated = await api.put(f"{url}/items/{second['id']}", json={
-                "version": 4, "name": "日常", "amount": "100",
-            })
-            assert updated.status_code == 200
-            assert (await api.put(f"{url}/order", json=payload)).status_code == 409
-            moved = await api.put(f"{url}/order", json={**payload, "version": 5})
-            assert moved.status_code == 200, moved.text
-            assert next(row for row in moved.json()["items"] if row["id"] == child["id"])["parent_id"] == second["id"]
-            deleted = await api.post(f"{url}/items/{second['id']}/delete", json={"version": 6})
-            assert deleted.status_code == 200
-            assert {row["id"] for row in deleted.json()["items"]} == {first["id"]}
-
-    asyncio.run(scenario())
 
 
 def test_members_cannot_write_and_foreign_budget_ids_are_hidden(context):
@@ -332,7 +288,7 @@ def test_jpy_presets_use_whole_yen_and_invalid_inputs_do_not_mutate(context):
     asyncio.run(scenario())
 
 
-def test_concurrent_child_creation_serializes_budget_capacity(tmp_path):
+def test_concurrent_project_creation_has_one_version_winner(tmp_path):
     engine = make_engine(f"sqlite:///{(tmp_path / 'concurrency.db').as_posix()}")
     Base.metadata.create_all(engine)
     application = create_app()
@@ -349,20 +305,20 @@ def test_concurrent_child_creation_serializes_budget_capacity(tmp_path):
             budget, root = await add(api, path, budget, "旅行", "100")
             url = f"{path}/{budget['id']}"
             results = await asyncio.gather(*[
-                api.post(f"{url}/items/{root['id']}/children", json={
+                api.post(f"{url}/items", json={
                     "version": budget["version"], "name": name, "amount": "60",
                 }) for name in ["住宿", "交通"]
             ])
             assert sorted(response.status_code for response in results) == [201, 409]
             current = (await api.get(url)).json()
             assert current["version"] == 3
-            children = [item for item in current["items"] if item["parent_id"] == root["id"]]
+            children = [item for item in current["items"] if item["id"] != root["id"]]
             assert len(children) == 1 and Decimal(children[0]["amount"]) == 60
             with Session(engine) as db:
                 events = db.scalars(select(AuditEvent).where(
-                    AuditEvent.action == "budget.child.create",
+                    AuditEvent.action == "budget.item.create", AuditEvent.entity_id == budget["id"],
                 )).all()
-                assert len(events) == 1
+                assert len(events) == 2
 
     try:
         asyncio.run(scenario())

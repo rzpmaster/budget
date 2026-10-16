@@ -52,3 +52,19 @@ class MonthlyAllocation(Base):
     item_id: Mapped[str] = mapped_column(ForeignKey("budget_items.id"), index=True)
     month: Mapped[int]
     amount: Mapped[Decimal] = mapped_column(Numeric(19, 4))
+
+
+class BudgetTag(Base):
+    __tablename__ = "budget_tags"
+    __table_args__ = (UniqueConstraint("budget_id", "name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    budget_id: Mapped[str] = mapped_column(ForeignKey("annual_budgets.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    color: Mapped[str] = mapped_column(String(7), default="#416d5c")
+    legacy_parent_id: Mapped[str | None] = mapped_column(String(36), unique=True)
+
+
+class BudgetItemTag(Base):
+    __tablename__ = "budget_item_tags"
+    item_id: Mapped[str] = mapped_column(ForeignKey("budget_items.id"), primary_key=True)
+    tag_id: Mapped[str] = mapped_column(ForeignKey("budget_tags.id"), primary_key=True)

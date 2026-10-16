@@ -8,8 +8,8 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from app.budget.models import AnnualBudget, BudgetItem, MonthlyAllocation
-from app.budget.schemas import Allocation, BudgetRead, ItemRead
+from app.budget.models import AnnualBudget, BudgetItem, MonthlyAllocation, BudgetTag, BudgetItemTag
+from app.budget.schemas import Allocation, BudgetRead, ItemRead, TagRead
 from app.core.audit import record
 from app.identity.models import Membership
 
@@ -62,6 +62,13 @@ def effective(item: BudgetItem, items: list[BudgetItem]) -> Decimal | None:
 def snapshot(db: Session, budget: AnnualBudget) -> BudgetRead:
     items = items_for(db, budget.id)
     allocations = allocations_for(db, items)
+    tags = list(db.scalars(select(BudgetTag).where(BudgetTag.budget_id == budget.id).order_by(BudgetTag.name)))
+    by_tag = {tag.id: TagRead(id=tag.id, name=tag.name, color=tag.color) for tag in tags}
+    item_tags = defaultdict(list)
+    for link in db.scalars(select(BudgetItemTag).where(BudgetItemTag.tag_id.in_(by_tag))):
+        item_tags[link.item_id].append(by_tag[link.tag_id])
+    for values in item_tags.values():
+        values.sort(key=lambda tag: (tag.name, tag.id))
     roots = [item for item in items if item.parent_id is None]
     totals = [effective(item, items) for item in roots]
     total = None if any(value is None for value in totals) else sum(totals, Decimal(0))
@@ -70,11 +77,11 @@ def snapshot(db: Session, budget: AnnualBudget) -> BudgetRead:
         description=budget.description, status=budget.status, version=budget.version,
         locked_at=(budget.locked_at.replace(tzinfo=UTC) if budget.locked_at is not None
                    and budget.locked_at.tzinfo is None else budget.locked_at), total=total,
-        items=[ItemRead(
+        tags=list(by_tag.values()), items=[ItemRead(
             id=item.id, parent_id=item.parent_id, name=item.name, amount=item.amount,
-            color=item.color, icon=item.icon, description=item.description,
+            color=item_tags[item.id][0].color if item_tags[item.id] else "#899187", icon=item.icon, description=item.description,
             active=item.active, sort_order=item.sort_order,
-            effective_amount=effective(item, items), allocations=allocations[item.id],
+            effective_amount=effective(item, items), allocations=allocations[item.id], tags=item_tags[item.id],
         ) for item in items],
     )
 
@@ -97,11 +104,20 @@ def set_allocations(db: Session, item: BudgetItem, values: list[Allocation]) -> 
                 for value in values])
 
 
+def set_tags(db: Session, item: BudgetItem, tag_ids: list[str]) -> None:
+    if len(set(tag_ids)) != len(tag_ids):
+        raise HTTPException(422, "标签不能重复")
+    valid = set(db.scalars(select(BudgetTag.id).where(BudgetTag.budget_id == item.budget_id)))
+    if not set(tag_ids) <= valid:
+        raise HTTPException(422, "标签不属于当前预算")
+    db.execute(delete(BudgetItemTag).where(BudgetItemTag.item_id == item.id))
+    db.add_all([BudgetItemTag(item_id=item.id, tag_id=tag_id) for tag_id in tag_ids])
+
+
 def validate(db: Session, budget: AnnualBudget, locking: bool = False) -> None:
     db.flush()
     items = items_for(db, budget.id)
     allocations = allocations_for(db, items)
-    by_id = {item.id: item for item in items}
     names = set()
     if locking and not items:
         raise HTTPException(422, "空预算不能定档，请先添加预算项目")
@@ -111,9 +127,7 @@ def validate(db: Session, budget: AnnualBudget, locking: bool = False) -> None:
             raise HTTPException(422, "同层预算项目名称不能重复")
         names.add(key)
         if item.parent_id:
-            parent = by_id.get(item.parent_id)
-            if not parent or parent.parent_id is not None:
-                raise HTTPException(422, "预算项目最多两层，父项目必须属于当前预算")
+            raise HTTPException(422, "预算项目仅支持单层结构，请使用标签分类")
         validate_money(item.amount, budget.currency)
         children = [child for child in items if child.parent_id == item.id]
         if children and allocations[item.id]:
@@ -130,8 +144,8 @@ def validate(db: Session, budget: AnnualBudget, locking: bool = False) -> None:
         value = effective(item, items)
         if value is not None and value > Decimal("999999999999999.9999"):
             raise HTTPException(422, "项目汇总金额过大")
-        if locking and (value is None or value <= 0):
-            raise HTTPException(422, f"项目“{item.name}”金额须明确且大于 0 才能定档")
+        if locking and item.active and value is None:
+            raise HTTPException(422, f"项目“{item.name}”金额须填写完整（允许为 0）才能定档")
 
 
 @contextmanager

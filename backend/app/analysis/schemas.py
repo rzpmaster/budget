@@ -1,3 +1,4 @@
+from app.budget.schemas import TagRead
 from decimal import Decimal
 from typing import Literal
 
@@ -36,6 +37,7 @@ class ItemExecution(BaseModel):
     name: str
     active: bool
     color: str
+    tags: list[TagRead] = []
     planned: Decimal | None
     actual: Decimal | None
     remaining: Decimal | None
@@ -62,6 +64,10 @@ class BudgetExecution(BaseModel):
     warning_count: int
 
 
+class TagExecution(ItemExecution):
+    item_count: int
+
+
 class Overview(BaseModel):
     year: int
     month: int
@@ -70,6 +76,7 @@ class Overview(BaseModel):
     selected_month: Totals
     budget: BudgetExecution | None
     items: list[ItemExecution]
+    tag_items: list[TagExecution] = []
     months: list[MonthlyPoint]
 
 
