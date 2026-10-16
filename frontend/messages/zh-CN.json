@@ -280,6 +280,15 @@
     "confirmUniquePage": "确认本页 {count} 笔唯一匹配"
   },
   "analysis": {
+    "annualSpendingShare": "年度消费占预算",
+    "annualSpendingShareHelp": "全年净消费 ÷ 年度预算总额，包含预算内、预算外及未归类消费，退款已抵扣。",
+    "annualBudgetTotal": "年度预算总额",
+    "budgetExceededBy": "超出预算",
+    "budgetRemaining": "剩余预算",
+    "annualBudgetUsed": "年度预算使用比例",
+    "annualSpendingShareAccessible": "年度消费占年度预算 {percentage}",
+    "zeroBudgetShare": "年度预算为 0，暂不计算百分比。",
+    "unknownBudgetShare": "尚无完整年度预算，暂不计算百分比。",
     "hideSmallBudgetItems": "隐藏年度预算低于",
     "minimumBudget": "年度预算筛选金额",
     "annualBudgetBasis": "按年度预算总额筛选",

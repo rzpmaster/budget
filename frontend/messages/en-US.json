@@ -280,6 +280,15 @@
     "confirmUniquePage": "Confirm {count} unique matches on this page"
   },
   "analysis": {
+    "annualSpendingShare": "Annual spending vs. budget",
+    "annualSpendingShareHelp": "Annual net spending divided by the annual budget, including allocated, outside-budget and unclassified spending, after refunds.",
+    "annualBudgetTotal": "Annual budget",
+    "budgetExceededBy": "Over budget",
+    "budgetRemaining": "Remaining budget",
+    "annualBudgetUsed": "Annual budget used",
+    "annualSpendingShareAccessible": "Annual spending is {percentage} of the annual budget",
+    "zeroBudgetShare": "The annual budget is zero; no percentage is calculated.",
+    "unknownBudgetShare": "A complete annual budget is not available; no percentage is calculated.",
     "hideSmallBudgetItems": "Hide annual budgets below",
     "minimumBudget": "Minimum annual budget",
     "annualBudgetBasis": "Based on annual budget totals",

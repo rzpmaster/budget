@@ -343,3 +343,15 @@ form label.merchant-rule-enabled {margin-top:17px;}
 .execution-amount-filter {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 16px;font-size:13px;}
 .execution-amount-filter>label {display:flex;align-items:center;gap:8px;cursor:pointer;}
 .execution-amount-filter>input {width:110px;padding:6px 9px;}
+
+.annual-budget-share {display:grid;grid-template-columns:minmax(0,1fr) 230px;align-items:center;gap:30px;margin:0 0 28px;}
+.annual-budget-share h3 {margin:8px 0;}
+.annual-budget-share dl {margin:20px 0 0;max-width:540px;}
+.annual-budget-share dl>div {display:flex;align-items:center;justify-content:space-between;gap:15px;padding:7px 0;font-size:14px;}
+.annual-budget-share dt {display:flex;align-items:center;gap:8px;color:var(--muted);}
+.annual-budget-share dt i {width:7px;height:7px;border-radius:50%;}
+.annual-budget-share dd {margin:0;font-variant-numeric:tabular-nums;}
+.annual-budget-share .budget-donut {width:190px;height:190px;margin:0 auto;}
+.annual-budget-share .budget-donut>div {width:142px;height:142px;}
+.annual-budget-share .budget-donut strong {font-family:Georgia,serif;font-size:32px;font-weight:400;}
+@media(max-width:650px){.annual-budget-share{grid-template-columns:1fr;gap:20px}.annual-budget-share-chart{grid-row:1}}
