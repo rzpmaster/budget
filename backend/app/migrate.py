@@ -8,6 +8,7 @@ from app.consumption.mailbox_jobs import MailboxPolling, MailboxMessage, Mailbox
 from app.budget.models import AnnualBudget, BudgetItem, MonthlyAllocation  # noqa: F401
 from app.budget.flatten import FlatBudgetMigration, flatten_budgets  # noqa: F401
 from app.distribution.models import Distribution  # noqa: F401
+from app.distribution.classification import ExpenseTag, MerchantTagRule, ExpenseTagOverride, ExpenseTagLink, BudgetExpenseTag  # noqa: F401
 from app.core.audit import AuditEvent  # noqa: F401
 from app.core.database import Base, engine, SessionLocal
 from sqlalchemy import select, inspect, text

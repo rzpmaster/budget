@@ -15,7 +15,19 @@ class ConsumptionInput(BaseModel):
     description: str = Field(default="", max_length=4000)
 
 
+class BudgetRecordTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    budget_id: str = Field(min_length=1)
+    budget_version: int = Field(ge=1)
+    item_id: str = Field(min_length=1)
+
+
+class ConsumptionCreate(ConsumptionInput):
+    budget_target: BudgetRecordTarget | None = None
+
+
 class ConsumptionUpdate(ConsumptionInput):
+    tag_ids: list[str] | None = Field(default=None, max_length=50)
     occurred_on: date
     version: int = Field(ge=1)
 

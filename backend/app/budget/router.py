@@ -214,6 +214,9 @@ def copy_budget(budget_id: str, payload: CopyBudget, actor: Membership = Depends
             db.add(created)
             db.flush()
             mapping[item.id] = created.id
+            from app.distribution.classification import BudgetExpenseTag
+            for link in db.scalars(select(BudgetExpenseTag).where(BudgetExpenseTag.item_id == item.id)):
+                db.add(BudgetExpenseTag(item_id=created.id, tag_id=link.tag_id))
             set_allocations(db, created, allocations[item.id])
             set_tags(db, created, [tag_mapping[tag_id] for tag_id in db.scalars(
                 select(BudgetItemTag.tag_id).where(BudgetItemTag.item_id == item.id))])

@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.consumption.schemas import ConsumptionRead
+from app.distribution.schemas import ExpenseLabel
 
 
 class Signal(BaseModel):
@@ -80,6 +81,11 @@ class Overview(BaseModel):
     months: list[MonthlyPoint]
 
 
+class DetailConsumption(ConsumptionRead):
+    tags: list[ExpenseLabel] = []
+    refunds: list[ConsumptionRead] = []
+
+
 class DetailPage(BaseModel):
-    items: list[ConsumptionRead]
+    items: list[DetailConsumption]
     total: int

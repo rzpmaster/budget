@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
@@ -10,7 +11,7 @@ from app.consumption.filters import Filters
 from app.consumption.models import Consumption
 from app.consumption.refunds import RefundLink, annotate
 from app.consumption.events import ConsumptionObserver, consumption_observer
-from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate, ConsumptionStatusUpdate
+from app.consumption.schemas import ConsumptionInput, ConsumptionCreate, ConsumptionRead, ConsumptionUpdate, ConsumptionStatusUpdate
 from app.core.audit import record
 from app.core.database import get_db, utc_now
 from app.identity.access import administrator, can_edit_consumption, current_member
@@ -91,20 +92,26 @@ def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1,
 
 
 @router.post("", response_model=ConsumptionRead, status_code=201)
-def create_consumption(payload: ConsumptionInput,
+def create_consumption(payload: ConsumptionCreate,
                               actor: Membership = Depends(current_member),
                               db: Session = Depends(get_db)):
     organization = db.get(Organization, actor.organization_id)
     occurred_on = payload.occurred_on or datetime.now(ZoneInfo(organization.timezone)).date()
     item = Consumption(organization_id=actor.organization_id, created_by=actor.user_id,
-                       **payload.model_dump(exclude={"occurred_on", "currency"}),
+                       **payload.model_dump(exclude={"occurred_on", "currency", "budget_target"}),
                        occurred_on=occurred_on, accounting_on=occurred_on,
                        currency=payload.currency or organization.currency)
     db.add(item)
     db.flush()
     record(db, actor.organization_id, actor.user_id, item.id, "consumption.create",
            after=ConsumptionRead.model_validate(item).model_dump_json())
-    db.commit()
+    if payload.budget_target is not None:
+        from app.distribution.schemas import Assignment
+        from app.distribution.service import assign
+        assign(db, actor, [Assignment(consumption_id=item.id, version=item.version,
+            state="project", **payload.budget_target.model_dump(), reason="record_from_budget")])
+    else:
+        db.commit()
     return item
 
 
@@ -143,9 +150,24 @@ def edit_consumption(item_id: str, payload: ConsumptionUpdate,
                            db: Session = Depends(get_db)):
     item = find(db, actor, item_id)
     authorize(actor, item)
-    values = payload.model_dump(exclude={"version", "currency"})
+    values = payload.model_dump(exclude={"version", "currency", "tag_ids"})
     values["currency"] = payload.currency or item.currency
     values["accounting_on"] = payload.occurred_on
+    if payload.tag_ids is not None:
+        from sqlalchemy import delete
+        from app.distribution.classification import checked_tags, ExpenseTagLink, ExpenseTagOverride
+        checked_tags(db, actor.organization_id, payload.tag_ids)
+        if item.status != "confirmed" or db.get(RefundLink, item.id):
+            raise HTTPException(422, "仅可为已确认的原消费设置标签")
+        def update_with_tags(session, member, fact):
+            observer(session, member, fact)
+            session.execute(delete(ExpenseTagLink).where(ExpenseTagLink.consumption_id == fact.id))
+            if not session.get(ExpenseTagOverride, fact.id):
+                session.add(ExpenseTagOverride(consumption_id=fact.id))
+            session.add_all([ExpenseTagLink(consumption_id=fact.id, tag_id=tag_id) for tag_id in payload.tag_ids])
+            record(session, member.organization_id, member.user_id, fact.id, "expense.labels.update",
+                   after=json.dumps({"tag_ids": payload.tag_ids}))
+        return change(db, actor, item, payload.version, values, "consumption.update", update_with_tags)
     return change(db, actor, item, payload.version, values, "consumption.update", observer)
 
 

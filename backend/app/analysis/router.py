@@ -6,14 +6,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.analysis.schemas import DetailPage, Overview
+from app.analysis.schemas import DetailPage, DetailConsumption, Overview
 from app.analysis.service import calculate
 from app.budget.models import AnnualBudget, BudgetItem, BudgetTag, BudgetItemTag
 from app.budget.service import snapshot
+from app.consumption.refunds import RefundLink, annotate
 from app.consumption.models import Consumption
 from app.consumption.schemas import ConsumptionRead
 from app.core.database import get_db
 from app.distribution.models import Distribution
+from app.distribution.classification import Classifier
+from app.distribution.service import view
 from app.identity.access import current_member
 from app.identity.models import Membership, Organization
 
@@ -47,6 +50,8 @@ def overview(year: int = Query(ge=2000, le=2200),
 
 @router.get("/consumptions", response_model=DetailPage)
 def details(year: int = Query(ge=2000, le=2200),
+             group_refunds: bool = False,
+             expense_tag_id: str | None = None,
              month: int | None = Query(default=None, ge=1, le=12),
              currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
              item_id: str | None = None,
@@ -95,7 +100,33 @@ def details(year: int = Query(ge=2000, le=2200),
         query = query.where(Distribution.consumption_id.is_(None))
     elif state:
         query = query.where(Distribution.state == state)
+    if group_refunds:
+        query = query.where(Consumption.id.not_in(select(RefundLink.refund_id).where(RefundLink.organization_id == actor.organization_id)))
+    if expense_tag_id:
+        classifier = Classifier(db, actor.organization_id)
+        if expense_tag_id != "__untagged__" and expense_tag_id not in classifier.tags:
+            raise HTTPException(404, "消费标签不存在")
+        candidates = db.execute(query).all()
+        labeled = classifier.enrich([view(item, link) for item, link in candidates])
+        matching_ids = [row.consumption.id for row in labeled if
+                        (not row.tags if expense_tag_id == "__untagged__" else
+                         any(tag.id == expense_tag_id for tag in row.tags))]
+        query = query.where(Consumption.id.in_(matching_ids))
     count = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.execute(query.order_by(Consumption.accounting_on.desc(), Consumption.id)
                       .offset(offset).limit(limit)).all()
-    return DetailPage(items=[ConsumptionRead.model_validate(item) for item, _ in rows], total=count)
+    facts = [item for item, _ in rows]
+    grouped = {}
+    if group_refunds:
+        annotate(db, facts)
+        refunds = db.execute(select(RefundLink.original_id, Consumption).join(
+            Consumption, Consumption.id == RefundLink.refund_id,
+        ).where(RefundLink.organization_id == actor.organization_id,
+                RefundLink.original_id.in_([item.id for item in facts]),
+                Consumption.organization_id == actor.organization_id,
+                Consumption.status == "confirmed", Consumption.deleted_at.is_(None))
+            .order_by(Consumption.occurred_on, Consumption.id)).all()
+        for original_id, refund in refunds:
+            grouped.setdefault(original_id, []).append(ConsumptionRead.model_validate(refund))
+    labels_by_id = {row.consumption.id: row.tags for row in Classifier(db, actor.organization_id).enrich([view(item, link) for item, link in rows])}
+    return DetailPage(items=[DetailConsumption(**ConsumptionRead.model_validate(item).model_dump(), refunds=grouped.get(item.id, []), tags=labels_by_id.get(item.id, [])) for item in facts], total=count)

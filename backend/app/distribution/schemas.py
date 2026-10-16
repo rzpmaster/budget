@@ -36,6 +36,19 @@ class AssignmentBatch(BaseModel):
     assignments: list[Assignment] = Field(min_length=1, max_length=200)
 
 
+class ExpenseLabel(BaseModel):
+    id: str
+    name: str
+    color: str
+    version: int
+
+
+class BudgetCandidate(BaseModel):
+    item_id: str
+    name: str
+    tag_ids: list[str]
+
+
 class DistributionRead(BaseModel):
     consumption: ConsumptionRead
     state: Literal["project", "outside", "unclassified"]
@@ -43,6 +56,10 @@ class DistributionRead(BaseModel):
     item_id: str | None = None
     method: str | None = None
     reason: str = ""
+    tags: list[ExpenseLabel] = Field(default_factory=list)
+    tag_source: Literal["manual", "rule", "none"] = "none"
+    matched_rule_ids: list[str] = Field(default_factory=list)
+    candidates: list[BudgetCandidate] = Field(default_factory=list)
 
 
 class DistributionPage(BaseModel):

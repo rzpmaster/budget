@@ -6,13 +6,15 @@ export type AnalysisSession = {
     scope: "year" | "month";
     viewMode: "item" | "tag";
     currency: string;
+    hideSmallItems: boolean;
+    minimumBudget: string;
     scrollX: number;
     scrollY: number;
     contentHeight: number;
 };
 
 export function readAnalysisSession(key: string, month: number, currency: string): AnalysisSession {
-    const defaults: AnalysisSession = {month, currency, scope: "year", viewMode: "item", scrollX: 0, scrollY: 0, contentHeight: 0};
+    const defaults: AnalysisSession = {month, currency, scope: "year", viewMode: "item", hideSmallItems: false, minimumBudget: "200", scrollX: 0, scrollY: 0, contentHeight: 0};
     if (typeof window === "undefined") return defaults;
     try {
         const value = JSON.parse(sessionStorage.getItem(key) ?? "{}");
@@ -20,6 +22,8 @@ export function readAnalysisSession(key: string, month: number, currency: string
         return {
             month: Number.isInteger(value.month) && value.month >= 1 && value.month <= 12 ? value.month : month,
             currency: ["CNY", "USD", "JPY", "HKD", "EUR"].includes(value.currency) ? value.currency : currency,
+            hideSmallItems: value.hideSmallItems === true,
+            minimumBudget: typeof value.minimumBudget === "string" && /^\d+(\.\d{0,2})?$/.test(value.minimumBudget) && Number.isFinite(Number(value.minimumBudget)) ? value.minimumBudget : "200",
             scope: value.scope === "month" ? "month" : "year",
             viewMode: value.viewMode === "tag" ? "tag" : "item",
             scrollX: position(value.scrollX), scrollY: position(value.scrollY), contentHeight: position(value.contentHeight),
