@@ -38,3 +38,9 @@ class ConsumptionRead(BaseModel):
     refunded_amount: Decimal = Decimal(0)
     net_amount: Decimal | None = None
     refund_status: str = "none"
+
+
+class ConsumptionStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    status: Literal["confirmed", "ignored"]

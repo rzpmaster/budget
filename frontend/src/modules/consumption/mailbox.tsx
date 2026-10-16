@@ -64,7 +64,7 @@ export function MailboxForm({mailbox, path, saved, onSaved, options, creating = 
           <button type="button" disabled={busy} aria-label={text("removeSender")} onClick={() => {setSenders(values => values.filter((_, position) => position !== index));}}><Trash2 size={16}/></button>
         </div>)}
       </section>
-      <label className="checkbox-label"><input type="checkbox" checked={recentOnly} disabled={busy} onChange={event => setRecentOnly(event.target.checked)}/>{text("recentOnly")}</label><p className="muted">{text("recentOnlyHelp")}</p>
+      <div className="mail-retrieval-range"><label className="checkbox-label"><input type="checkbox" checked={recentOnly} disabled={busy} onChange={event => setRecentOnly(event.target.checked)}/>{text("recentOnly")}</label><p className="muted">{text("recentOnlyHelp")}</p></div>
       <div className="notice"><ShieldCheck size={18}/><span>{text("pollingHelp")}</span></div>
       <dl className="sync-status"><div><dt>{text("verifiedAt")}</dt><dd>{dateLabel(testResult ? testResult.ok ? testedAt : null : mailbox.verified_at)}</dd></div></dl>
       {testResult && <p className={`notice ${testResult.ok ? "" : "error"}`} role="status">{resultLabel(testResult.result)}</p>}

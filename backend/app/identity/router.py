@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -118,6 +118,46 @@ def organizations(user: User = Depends(current_user), db: Session = Depends(get_
     return [{"id": org.id, "name": org.name, "currency": org.currency,
              "timezone": org.timezone, "role": membership.role,
              "consumption_access": membership.consumption_access} for org, membership in rows]
+
+
+class TimezoneInput(BaseModel):
+    timezone: str = Field(max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("invalid_timezone") from None
+        return value
+
+
+@router.get("/organizations/{organization_id}/timezones")
+def timezones(actor: Membership = Depends(administrator)):
+    from zoneinfo import available_timezones
+    return sorted(available_timezones())
+
+
+@router.put("/organizations/{organization_id}/timezone")
+def update_timezone(payload: TimezoneInput, actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    from app.consumption.automatic import AutomaticItem
+    from app.consumption.mailbox_jobs import MailboxPolling, MailboxSchedule, next_run, DEFAULT_CRON
+    db.execute(update(Organization).where(Organization.id == actor.organization_id).values(name=Organization.name))
+    organization = db.get(Organization, actor.organization_id)
+    before = organization.timezone
+    organization.timezone = payload.timezone
+    now = utc_now()
+    for item in db.scalars(select(AutomaticItem).where(AutomaticItem.organization_id == actor.organization_id, AutomaticItem.deleted_at.is_(None))):
+        item.next_run_at = next_run(item.cron, payload.timezone, now) if item.enabled else None
+    polling = db.get(MailboxPolling, actor.organization_id)
+    if polling:
+        schedule = db.get(MailboxSchedule, actor.organization_id)
+        polling.next_run_at = next_run(schedule.cron if schedule else DEFAULT_CRON, payload.timezone, now) if polling.enabled else None
+    record(db, actor.organization_id, actor.user_id, organization.id, "organization.timezone", before=before, after=payload.timezone)
+    db.commit()
+    return {"timezone": organization.timezone}
 
 
 class AccessInput(BaseModel):

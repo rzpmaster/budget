@@ -1,15 +1,16 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.consumption.filters import Filters
 from app.consumption.models import Consumption
 from app.consumption.refunds import RefundLink, annotate
 from app.consumption.events import ConsumptionObserver, consumption_observer
-from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate
+from app.consumption.schemas import ConsumptionInput, ConsumptionRead, ConsumptionUpdate, ConsumptionStatusUpdate
 from app.core.audit import record
 from app.core.database import get_db, utc_now
 from app.identity.access import administrator, can_edit_consumption, current_member
@@ -60,6 +61,7 @@ def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1,
                             year: int | None = Query(default=None, ge=2000, le=2200),
                             search: str = Query(default="", max_length=160),
                             kind: str | None = Query(default=None, pattern=r"^(expense|refund)$"),
+                            filters: str | None = Query(default=None, max_length=16000),
                             paginated: bool = False,
                             actor: Membership = Depends(current_member),
                             db: Session = Depends(get_db)):
@@ -67,6 +69,13 @@ def list_consumptions(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1,
         Consumption.organization_id == actor.organization_id, Consumption.deleted_at.is_(None),
         Consumption.id.not_in(select(RefundLink.refund_id)),
     )
+    if filters:
+        try:
+            parsed_filters = Filters.model_validate_json(filters)
+        except (ValidationError, ValueError):
+            raise HTTPException(422, "invalid_consumption_filters") from None
+        if parsed_filters.clauses:
+            query = query.where(parsed_filters.expression())
     if kind:
         query = query.where(Consumption.kind == kind)
     if year is not None:
@@ -117,6 +126,10 @@ def change(db: Session, actor: Membership, item: Consumption, version: int,
     except Exception:
         db.rollback()
         raise
+    if "status" in values:
+        from app.consumption.mail_parsing import StatementTransaction
+        db.execute(update(StatementTransaction).where(StatementTransaction.consumption_id == item.id).values(
+            status=values["status"], version=StatementTransaction.version + 1))
     record(db, actor.organization_id, actor.user_id, item.id, action, before=before,
            after=ConsumptionRead.model_validate(item).model_dump_json())
     db.commit()
@@ -134,6 +147,17 @@ def edit_consumption(item_id: str, payload: ConsumptionUpdate,
     values["currency"] = payload.currency or item.currency
     values["accounting_on"] = payload.occurred_on
     return change(db, actor, item, payload.version, values, "consumption.update", observer)
+
+
+@router.put("/{item_id}/status", response_model=ConsumptionRead)
+def update_status(item_id: str, payload: ConsumptionStatusUpdate,
+                  actor: Membership = Depends(current_member),
+                  observer: ConsumptionObserver = Depends(consumption_observer),
+                  db: Session = Depends(get_db)):
+    item = find(db, actor, item_id)
+    authorize(actor, item)
+    return change(db, actor, item, payload.version, {"status": payload.status},
+        "consumption.ignore" if payload.status == "ignored" else "consumption.include", observer)
 
 
 @router.delete("/{item_id}", status_code=204)

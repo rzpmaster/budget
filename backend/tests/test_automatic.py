@@ -227,3 +227,33 @@ def test_successful_empty_pull_still_parses_cached_messages(context, monkeypatch
     assert db.get(MailboxMessage, message.id).status == "needs_review"
     assert db.scalar(select(func.count()).select_from(MailStatement)) == 1
     assert db.scalar(select(func.count()).select_from(Consumption)) == 2
+
+
+def test_organization_timezone_recalculates_cron_and_requires_admin(context, monkeypatch):
+    from datetime import datetime, UTC
+    from app.identity import router as identity
+    from app.identity.models import Organization
+    now = datetime(2026, 10, 16, 0, tzinfo=UTC)
+    monkeypatch.setattr(identity, "utc_now", lambda: now)
+    application, db = context
+    async def scenario():
+        async with client(application) as owner, client(application) as member:
+            await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "timezone-member@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id))
+            db.commit()
+            auto = f"/api/v1/organizations/{org}/automatic-bookkeeping"
+            item = (await owner.post(auto, json={"email":"timezone@qq.com", "provider":"qq", "bank":"cmb", "authorization_code":"private-code", "version":0, "polling_enabled":True})).json()
+            path = f"/api/v1/organizations/{org}/timezone"
+            assert (await member.put(path, json={"timezone":"America/New_York"})).status_code == 403
+            assert (await owner.put(path, json={"timezone":"Not/A_Zone"})).status_code == 422
+            assert (await owner.put(path, json={"timezone":"America/New_York"})).status_code == 200
+            db.expire_all()
+            assert db.get(Organization, org).timezone == "America/New_York"
+            scheduled = db.get(jobs.AutomaticItem, item['id']).next_run_at.replace(tzinfo=UTC)
+            assert scheduled == jobs.next_run("0 0 1 * *", "America/New_York", now)
+            assert (await owner.put(path, json={"timezone":"Asia/Shanghai"})).status_code == 200
+            db.expire_all()
+            assert db.get(jobs.AutomaticItem, item['id']).next_run_at.replace(tzinfo=UTC) == datetime(2026, 10, 31, 16, tzinfo=UTC)
+    asyncio.run(scenario())
