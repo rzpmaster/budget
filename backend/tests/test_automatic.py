@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 from datetime import date
 import json
 
@@ -39,6 +40,7 @@ def test_multiple_automatic_items_defaults_versions_and_admin(context, monkeypat
             first = await owner.post(path, json=payload)
             assert first.status_code == 201, first.text
             item = first.json()
+            assert item["recent_only"] is True
             assert "since" not in item and "private-code" not in first.text
             assert item["senders"] == options["banks"][0]["senders"]
             assert db.get(jobs.AutomaticItem, item["id"]).encrypted_code != "private-code"
@@ -74,7 +76,8 @@ def test_multiple_automatic_items_defaults_versions_and_admin(context, monkeypat
     asyncio.run(scenario())
 
 
-def test_automatic_worker_all_history_transport_and_bank_are_separate(context, monkeypatch):
+@pytest.mark.parametrize("recent_only", [False, True])
+def test_automatic_worker_all_history_transport_and_bank_are_separate(context, monkeypatch, recent_only):
     application, db = context
     async def setup():
         async with client(application) as owner:
@@ -82,7 +85,7 @@ def test_automatic_worker_all_history_transport_and_bank_are_separate(context, m
             return await organization(owner)
     org = asyncio.run(setup())
     item = jobs.AutomaticItem(organization_id=org, provider="qq", bank="cmb", email="123@qq.com",
-        encrypted_code=cipher().encrypt(b"private-code").decode(), requested=True,
+        encrypted_code=cipher().encrypt(b"private-code").decode(), requested=True, recent_only=recent_only,
         senders_json=json.dumps(jobs.BANKS["cmb"]["senders"]))
     db.add(item)
     db.commit()
@@ -94,7 +97,11 @@ def test_automatic_worker_all_history_transport_and_bank_are_separate(context, m
         def uid(self, command, *args):
             calls.append((command, args))
             if command == "search":
-                assert args == (None, "FROM", "ccsvc@message.cmbchina.com")  # No SINCE filter.
+                if recent_only:
+                    assert args[0:2] == (None, "SINCE")
+                    assert args[-2:] == ("FROM", "ccsvc@message.cmbchina.com")
+                else:
+                    assert args == (None, "FROM", "ccsvc@message.cmbchina.com")
                 return "OK", [b"1"]
             if args[1] == "(RFC822.SIZE)":
                 return "OK", [f"1 (RFC822.SIZE {len(raw)})".encode()]
@@ -109,6 +116,14 @@ def test_automatic_worker_all_history_transport_and_bank_are_separate(context, m
     assert db.scalar(select(MailStatement)).parser == "cmb_html_statement"
     assert db.scalar(select(func.count()).select_from(Consumption)) == 2
     assert db.get(jobs.AutomaticItem, item.id).last_imported == 1
+    stats = jobs.public_item(db.get(jobs.AutomaticItem, item.id), db)
+    assert stats["total_messages"] == 1
+    assert stats["pending_messages"] == 0
+    db.add(MailboxMessage(organization_id=org, mailbox_email="other@qq.com", uid_validity="77", uid="2", encrypted_source="", status="pending_parse"))
+    db.commit()
+    assert jobs.public_item(db.get(jobs.AutomaticItem, item.id), db)["total_messages"] == 1
+    db.delete(db.scalar(select(MailboxMessage).where(MailboxMessage.mailbox_email == "other@qq.com")))
+    db.commit()
     item = db.get(jobs.AutomaticItem, item.id)
     item.requested = True
     db.commit()
@@ -138,3 +153,77 @@ def test_legacy_configuration_migrates_once_without_reimport(context):
     assert db.get(MailboxPolling, org).enabled is False
     jobs.migrate_legacy(db)
     assert db.scalar(select(func.count()).select_from(jobs.AutomaticItem)) == 1
+
+
+def test_rolling_year_boundary_and_timezone():
+    from datetime import datetime, UTC
+    assert jobs.retrieval_since(datetime(2024, 2, 29, 12, tzinfo=UTC), "Asia/Shanghai") == date(2023, 2, 28)
+    assert jobs.retrieval_since(datetime(2026, 10, 15, 20, tzinfo=UTC), "Asia/Shanghai") == date(2025, 10, 16)
+
+
+def test_delete_automation_retains_mail_and_parsed_data(context, monkeypatch):
+    from app.consumption.mail_parsing import parse_cached, StatementTransaction, review_summary
+    application, db = context
+    async def scenario():
+        async with client(application) as owner:
+            user_id = await register(owner)
+            org = await organization(owner)
+            base = f"/api/v1/organizations/{org}/automatic-bookkeeping"
+            payload = {"email":"delete-test@qq.com", "provider":"qq", "bank":"cmb", "authorization_code":"private-code", "version":0}
+            item = (await owner.post(base, json=payload)).json()
+            message = MailboxMessage(organization_id=org, mailbox_email="delete-test@qq.com", uid_validity="1", uid="1", encrypted_source=cipher().encrypt(statement_mail()).decode())
+            db.add(message)
+            db.commit()
+            parse_cached(message.id, lambda: Session(db.bind))
+            before = db.scalar(select(func.count()).select_from(Consumption))
+            assert (await owner.delete(base + f"/{item['id']}?version=99")).status_code == 409
+            assert (await owner.delete(base + f"/{item['id']}?version=1")).status_code == 204
+            db.expire_all()
+            stored = db.get(jobs.AutomaticItem, item['id'])
+            assert stored.deleted_at and not stored.enabled and not stored.encrypted_code
+            assert (await owner.get(base)).json() == []
+            assert (await owner.get(base + f"/{item['id']}")).status_code == 404
+            assert db.scalar(select(func.count()).select_from(Consumption)) == before
+            assert db.get(MailboxMessage, message.id).status != 'deleted'
+            assert db.scalar(select(func.count()).select_from(StatementTransaction)) > 0
+            summary = (await owner.get(f"/api/v1/organizations/{org}/mailbox/review-summary")).json()
+            assert summary['parsed'] == 1 and summary['processing'] == 0 and summary['failed'] == 0
+            monkeypatch.setitem(jobs.MAIL_PROVIDERS, 'qq', {'open': lambda *args: pytest.fail('Deleted automation must never connect')})
+            jobs.poll_item(item['id'], lambda: Session(db.bind))
+            recreated = await owner.post(base, json=payload)
+            assert recreated.status_code == 201
+            assert len((await owner.get(base)).json()) == 1
+            assert db.scalar(select(func.count()).select_from(MailboxMessage)) == 1
+    asyncio.run(scenario())
+
+
+def test_successful_empty_pull_still_parses_cached_messages(context, monkeypatch):
+    application, db = context
+    async def setup():
+        async with client(application) as owner:
+            await register(owner)
+            return await organization(owner)
+    org = asyncio.run(setup())
+    item = jobs.AutomaticItem(organization_id=org, provider="qq", bank="cmb", email="123@qq.com",
+        encrypted_code=cipher().encrypt(b"private-code").decode(), requested=True,
+        senders_json=json.dumps(jobs.BANKS["cmb"]["senders"]))
+    message = MailboxMessage(organization_id=org, mailbox_email="123@qq.com", uid_validity="1", uid="1",
+        encrypted_source=cipher().encrypt(statement_mail()).decode(), status="pending_parse")
+    db.add_all([item, message])
+    db.commit()
+    class EmptyInbox:
+        def response(self, name):
+            return "UIDVALIDITY", [b"1"]
+        def uid(self, command, *args):
+            assert command == "search"
+            return "OK", [b"1"]
+        def logout(self):
+            pass
+    monkeypatch.setitem(jobs.MAIL_PROVIDERS, "qq", {"open": lambda *args: EmptyInbox()})
+    jobs.poll_item(item.id, lambda: Session(db.bind))
+    db.expire_all()
+    assert db.get(jobs.AutomaticItem, item.id).last_result == "success"
+    assert db.get(jobs.AutomaticItem, item.id).last_imported == 0
+    assert db.get(MailboxMessage, message.id).status == "needs_review"
+    assert db.scalar(select(func.count()).select_from(MailStatement)) == 1
+    assert db.scalar(select(func.count()).select_from(Consumption)) == 2

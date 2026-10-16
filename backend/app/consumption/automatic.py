@@ -2,13 +2,15 @@
 import imaplib
 import json
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, date
+from zoneinfo import ZoneInfo
+import calendar
 from typing import Literal
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import Field
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, or_, select, update
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, or_, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.consumption.mailbox import MailboxConnection, MailboxInput, cipher
@@ -43,6 +45,8 @@ class AutomaticItem(Base):
     email: Mapped[str] = mapped_column(String(254))
     encrypted_code: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(default=1)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recent_only: Mapped[bool] = mapped_column(default=True, server_default="true")
     enabled: Mapped[bool] = mapped_column(default=False)
     cron: Mapped[str] = mapped_column(String(120), default=DEFAULT_CRON)
     senders_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -71,20 +75,27 @@ class LegacyAutomaticMigration(Base):
 
 
 class AutomaticInput(MailboxInput):
+    recent_only: bool = True
     provider: Literal["qq"]
     bank: Literal["cmb"]
     cron: str = Field(default=DEFAULT_CRON, max_length=120)
 
 
-def public_item(item):
+def public_item(item, db):
+    mailbox_scope = (MailboxMessage.organization_id == item.organization_id, MailboxMessage.mailbox_email == item.email, MailboxMessage.status != "deleted")
+    total = db.scalar(select(func.count()).select_from(MailboxMessage).where(*mailbox_scope))
+    pending = db.scalar(select(func.count()).select_from(MailboxMessage).where(*mailbox_scope,
+        MailboxMessage.status.in_(["pending_parse", "parse_queued", "parsing"])))
+    succeeded = db.scalar(select(func.count()).select_from(MailboxMessage).where(*mailbox_scope, MailboxMessage.status.in_(["parsed", "needs_review"])))
+    failed = total - pending - succeeded
     timestamp = lambda value: value.replace(tzinfo=UTC).isoformat() if value else None
     return {"id": item.id, "provider": item.provider, "bank": item.bank, "email": item.email,
-        "configured": True, "version": item.version, "polling_enabled": item.enabled, "cron": item.cron,
+        "recent_only": item.recent_only, "configured": True, "version": item.version, "polling_enabled": item.enabled, "cron": item.cron,
         "senders": sender_rules(item.senders_json), "queued": item.requested,
         "running": bool(item.lease_until and item.lease_until.replace(tzinfo=UTC) > utc_now()),
         "verified_at": timestamp(item.verified_at), "verification_result": item.verification_result,
         "last_run_at": timestamp(item.last_run_at), "next_run_at": timestamp(item.next_run_at),
-        "last_result": item.last_result, "last_imported": item.last_imported, "pending_messages": 0}
+        "last_result": item.last_result, "last_imported": item.last_imported, "pending_messages": pending, "total_messages": total, "parsed_messages": succeeded, "failed_messages": failed}
 
 
 ADMIN = Depends(administrator)
@@ -94,7 +105,7 @@ router = APIRouter(prefix="/api/v1/organizations/{organization_id}/automatic-boo
 
 def find(db, actor, item_id):
     item = db.get(AutomaticItem, item_id)
-    if not item or item.organization_id != actor.organization_id:
+    if not item or item.organization_id != actor.organization_id or item.deleted_at is not None:
         raise HTTPException(404, "automatic_item_not_found")
     return item
 
@@ -107,13 +118,13 @@ def options(actor: Membership = ADMIN):
 
 @router.get("")
 def list_items(actor: Membership = ADMIN, db: Session = DATABASE):
-    return [public_item(item) for item in db.scalars(select(AutomaticItem).where(
-        AutomaticItem.organization_id == actor.organization_id).order_by(AutomaticItem.id))]
+    return [public_item(item, db) for item in db.scalars(select(AutomaticItem).where(
+        AutomaticItem.organization_id == actor.organization_id, AutomaticItem.deleted_at.is_(None)).order_by(AutomaticItem.id))]
 
 
 @router.get("/{item_id}")
 def read_item(item_id: str, actor: Membership = ADMIN, db: Session = DATABASE):
-    return public_item(find(db, actor, item_id))
+    return public_item(find(db, actor, item_id), db)
 
 
 def save(payload, actor, db, item=None):
@@ -128,7 +139,7 @@ def save(payload, actor, db, item=None):
     enabled = payload.polling_enabled if payload.polling_enabled is not None else item.enabled if item else False
     if enabled and not senders:
         raise HTTPException(422, "senders_required")
-    values = {"email": payload.email, "provider": payload.provider, "bank": payload.bank,
+    values = {"deleted_at": None, "recent_only": payload.recent_only, "email": payload.email, "provider": payload.provider, "bank": payload.bank,
         "cron": payload.cron, "senders_json": json.dumps(senders), "enabled": enabled,
         "next_run_at": next_run(payload.cron, db.get(Organization, actor.organization_id).timezone) if enabled else None,
         "requested": False, "lease_token": None, "lease_until": None}
@@ -151,17 +162,37 @@ def save(payload, actor, db, item=None):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "automatic_item_exists") from None
-    return public_item(item)
+    return public_item(item, db)
 
 
 @router.post("", status_code=201)
 def create_item(payload: AutomaticInput, actor: Membership = ADMIN, db: Session = DATABASE):
+    previous = db.scalar(select(AutomaticItem).where(AutomaticItem.organization_id == actor.organization_id,
+        AutomaticItem.email == payload.email, AutomaticItem.provider == payload.provider, AutomaticItem.bank == payload.bank,
+        AutomaticItem.deleted_at.is_not(None)))
+    if previous:
+        if payload.version != 0 or not payload.authorization_code:
+            raise HTTPException(422, "请填写有效的独立邮箱授权码")
+        return save(payload.model_copy(update={"version": previous.version}), actor, db, previous)
     return save(payload, actor, db)
 
 
 @router.put("/{item_id}")
 def update_item(item_id: str, payload: AutomaticInput, actor: Membership = ADMIN, db: Session = DATABASE):
     return save(payload, actor, db, find(db, actor, item_id))
+
+
+@router.delete("/{item_id}", status_code=204)
+def delete_item(item_id: str, version: int, actor: Membership = ADMIN, db: Session = DATABASE):
+    item = find(db, actor, item_id)
+    changed = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id,
+        AutomaticItem.version == version, AutomaticItem.deleted_at.is_(None)).values(
+        deleted_at=utc_now(), enabled=False, requested=False, next_run_at=None,
+        lease_until=None, lease_token=None, encrypted_code="", version=version + 1))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "邮箱配置已更新，请刷新后重试")
+    record(db, actor.organization_id, actor.user_id, item_id, "automatic.delete")
+    db.commit()
 
 
 def verify(payload, actor, db, item=None):
@@ -222,13 +253,18 @@ def request_pull(item_id: str, payload: dict, background_tasks: BackgroundTasks,
     record(db, actor.organization_id, actor.user_id, item.id, "automatic.pull")
     db.commit()
     background_tasks.add_task(poll_item, item_id)
-    return public_item(item)
+    return public_item(item, db)
+
+
+def retrieval_since(now, timezone):
+    today = now.astimezone(ZoneInfo(timezone)).date()
+    return date(today.year - 1, today.month, min(today.day, calendar.monthrange(today.year - 1, today.month)[1]))
 
 
 def poll_item(item_id, factory=SessionLocal):
     token, now = new_id(), utc_now()
     with factory() as db:
-        claimed = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id,
+        claimed = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id, AutomaticItem.deleted_at.is_(None),
             or_(AutomaticItem.requested.is_(True), AutomaticItem.enabled.is_(True) & (AutomaticItem.next_run_at <= now)),
             or_(AutomaticItem.lease_until.is_(None), AutomaticItem.lease_until <= now)
         ).values(lease_until=now + timedelta(minutes=30), lease_token=token))
@@ -238,13 +274,14 @@ def poll_item(item_id, factory=SessionLocal):
         db.commit()
         item = db.get(AutomaticItem, item_id)
         org, version, email, provider, bank, encrypted = item.organization_id, item.version, item.email, item.provider, item.bank, item.encrypted_code
+        since = retrieval_since(now, db.get(Organization, org).timezone) if item.recent_only else None
         senders = [value["address"] for value in sender_rules(item.senders_json)]
         known = db.execute(select(MailboxMessage.uid_validity, MailboxMessage.uid).where(
             MailboxMessage.organization_id == org, MailboxMessage.mailbox_email == email)).all()
     client, result, imported = None, "success", 0
     try:
         client = MAIL_PROVIDERS[provider]["open"](email, cipher().decrypt(encrypted.encode()).decode())
-        validity, messages = read_messages(client, senders, None, known)
+        validity, messages = read_messages(client, senders, since, known)
         with factory() as db:
             protected = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id,
                 AutomaticItem.version == version, AutomaticItem.lease_token == token).values(version=version))
@@ -286,7 +323,7 @@ def poll_item(item_id, factory=SessionLocal):
 
 def run_due(factory=SessionLocal):
     with factory() as db:
-        ids = list(db.scalars(select(AutomaticItem.id).where(or_(AutomaticItem.requested.is_(True),
+        ids = list(db.scalars(select(AutomaticItem.id).where(AutomaticItem.deleted_at.is_(None), or_(AutomaticItem.requested.is_(True),
             AutomaticItem.enabled.is_(True) & (AutomaticItem.next_run_at <= utc_now())))))
     for item_id in ids:
         poll_item(item_id, factory)

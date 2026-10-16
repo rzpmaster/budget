@@ -40,12 +40,14 @@ class ConsumptionPage(BaseModel):
 
 
 @router.get("/refund-options", response_model=list[ConsumptionRead])
-def refund_options(search: str = Query(default="", max_length=160),
+def refund_options(occurred_on: date | None = None, search: str = Query(default="", max_length=160),
                    currency: str = Query(default="CNY", pattern=r"^[A-Z]{3}$"),
                    actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
     query = select(Consumption).where(Consumption.organization_id == actor.organization_id,
         Consumption.deleted_at.is_(None), Consumption.status == "confirmed",
         Consumption.kind == "expense", Consumption.currency == currency)
+    if occurred_on is not None:
+        query = query.where(Consumption.occurred_on <= occurred_on)
     if search.strip():
         query = query.where(or_(Consumption.merchant.contains(search.strip(), autoescape=True),
                                 Consumption.description.contains(search.strip(), autoescape=True)))

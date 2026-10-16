@@ -21,6 +21,15 @@ from app.identity.access import administrator
 from app.identity.models import Membership, Organization
 
 
+class MailDeletion(Base):
+    __tablename__ = "mail_deletions"
+    message_id: Mapped[str] = mapped_column(ForeignKey("mailbox_messages.id"), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    deleted_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    previous_status: Mapped[str] = mapped_column(String(30))
+
+
 class BankAccount(Base):
     __tablename__ = "bank_accounts"
     __table_args__ = (UniqueConstraint("organization_id", "bank", "card_tail", "currency"),)
@@ -67,6 +76,43 @@ def fingerprint(candidate):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def same_statement(left, right):
+    """Require complete row multiplicity and merchant agreement across PDF/HTML."""
+    if not left or len(left) != len(right):
+        return False
+    remaining = list(right)
+    for row in sorted(left, key=lambda value: -len(value.get("merchant") or "")):
+        if row.get("issues") and any(issue in row["issues"] for issue in ("malformed_row", "ambiguous_date", "invalid_amount", "unknown_currency")):
+            return False
+        def matches(other):
+            keys = ("currency", "card_tail", "kind") if row.get("kind") == "repayment" else ("occurred_on", "currency", "card_tail", "kind")
+            if any(not row.get(k) or row.get(k) != other.get(k) for k in keys):
+                return False
+            if not row.get("amount") or not other.get("amount") or Decimal(row["amount"]) != Decimal(other["amount"]):
+                return False
+            a, b = ("".join((value.get("merchant") or "").split()) for value in (row, other))
+            return bool(a and b and (a == b or min(len(a), len(b)) >= 12 and (a.startswith(b) or b.startswith(a))))
+        index = next((i for i, other in enumerate(remaining) if matches(other)), None)
+        if index is None:
+            return False
+        remaining.pop(index)
+    return True
+
+
+def duplicate_statement(db, organization_id, parser, candidates, exclude=None):
+    if parser not in ("cmb_pdf_statement", "cmb_html_statement"):
+        return None
+    opposite = "cmb_html_statement" if parser == "cmb_pdf_statement" else "cmb_pdf_statement"
+    for statement in db.scalars(select(MailStatement).where(MailStatement.organization_id == organization_id,
+            MailStatement.message_id.not_in(select(MailDeletion.message_id)), MailStatement.parser == opposite, MailStatement.reason != "duplicate_statement").order_by(MailStatement.parsed_at)):
+        if statement.id == exclude:
+            continue
+        rows = [json.loads(row.candidate_json) for row in db.scalars(select(StatementTransaction).where(StatementTransaction.statement_id == statement.id))]
+        if same_statement(candidates, rows):
+            return statement.id
+    return None
+
+
 def parse_cached(message_id: str, factory=SessionLocal):
     from app.consumption.mailbox import cipher
     with factory() as db:
@@ -80,10 +126,14 @@ def parse_cached(message_id: str, factory=SessionLocal):
             return
         message = db.get(MailboxMessage, message_id)
         message_org = message.organization_id
-        if db.scalar(select(MailStatement.id).where(MailStatement.message_id == message_id)):
-            message.status = "needs_review"
-            db.commit()
-            return
+        existing = db.scalar(select(MailStatement).where(MailStatement.message_id == message_id))
+        if existing:
+            if db.scalar(select(StatementTransaction.id).where(StatementTransaction.statement_id == existing.id)):
+                message.status = "needs_review"
+                db.commit()
+                return
+            db.delete(existing)
+            db.flush()
         raw = None
         try:
             raw = cipher().decrypt(message.encrypted_source.encode())
@@ -97,25 +147,38 @@ def parse_cached(message_id: str, factory=SessionLocal):
             # Diagnostics never include decoder/parser exceptions or private message content.
             from app.consumption.parsers import ParseResult
             result = ParseResult(reason="malformed_message")
+        db.execute(update(Organization).where(Organization.id == message.organization_id).values(name=Organization.name))
+        duplicate_id = duplicate_statement(db, message.organization_id, result.parser, result.transactions)
+        if duplicate_id:
+            result.reason = "duplicate_statement"
         statement = MailStatement(organization_id=message.organization_id, message_id=message.id,
             parser=result.parser, parser_version=result.version, reason=result.reason,
             content_hash=hashlib.sha256(raw if raw is not None else message.encrypted_source.encode()).hexdigest())
         db.add(statement)
         db.flush()
         for index, candidate in enumerate(result.transactions):
+            if duplicate_id:
+                candidate["duplicate_statement_id"] = duplicate_id
             key = fingerprint(candidate)
             duplicate = db.scalar(select(StatementTransaction.id).where(
                 StatementTransaction.organization_id == message.organization_id,
                 StatementTransaction.fingerprint == key,
                 StatementTransaction.statement_id != statement.id,
             ))
+            if result.parser == "cmb_pdf_statement":
+                # PDF text can truncate merchant names. Check the stable fields too.
+                for previous in db.scalars(select(StatementTransaction).where(StatementTransaction.organization_id == message.organization_id, StatementTransaction.statement_id != statement.id)):
+                    other = json.loads(previous.candidate_json)
+                    if all(other.get(k) == candidate.get(k) for k in ("occurred_on", "currency", "card_tail", "kind")) and other.get("amount") and candidate.get("amount") and Decimal(other["amount"]) == Decimal(candidate["amount"]):
+                        duplicate = True
+                        break
             if duplicate:
                 candidate["issues"].append("possible_duplicate")
             db.add(StatementTransaction(organization_id=message.organization_id,
                 statement_id=statement.id, position=index, candidate_json=json.dumps(candidate, ensure_ascii=False),
                 fingerprint=key,
-                status="non_consumption" if candidate.get("kind") == "repayment" else "pending"))
-        message.status = "needs_review" if result.transactions else "unsupported"
+                status="ignored" if duplicate_id else "non_consumption" if candidate.get("kind") == "repayment" else "pending"))
+        message.status = "parsed" if duplicate_id or result.reason == "no_transactions" else "needs_review" if result.transactions else "unsupported"
         db.commit()
     auto_confirm_pending(message_org, factory)
 
@@ -158,8 +221,8 @@ def transaction_view(row):
 @router.get("/statements")
 def list_statements(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                     actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
-    statements = list(db.scalars(select(MailStatement).where(MailStatement.organization_id == actor.organization_id)
-                                  .order_by(MailStatement.parsed_at.desc(), MailStatement.id).offset(offset).limit(limit)))
+    statements = list(db.scalars(select(MailStatement).where(MailStatement.organization_id == actor.organization_id, MailStatement.message_id.not_in(select(MailDeletion.message_id)))
+                                  .order_by(MailStatement.parsed_at.desc(), MailStatement.id)))
     details = {}
     for transaction in db.scalars(select(StatementTransaction).where(
         StatementTransaction.organization_id == actor.organization_id,
@@ -183,22 +246,61 @@ def list_statements(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, l
             "parser_version": row.parser_version, "reason": row.reason, "parsed_at": row.parsed_at,
             **info, "start_date": min(dates) if dates else None, "end_date": max(dates) if dates else None,
             "card_tails": sorted(tails)})
-    return result
+    result.sort(key=lambda row: (row["end_date"] or "", row["parsed_at"], row["id"]), reverse=True)
+    return result[offset:offset + limit]
 
 
 @router.get("/review-summary")
 def review_summary(actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
     counts = dict(db.execute(select(StatementTransaction.status, func.count()).where(
         StatementTransaction.organization_id == actor.organization_id,
+        StatementTransaction.statement_id.in_(select(MailStatement.id).where(MailStatement.message_id.not_in(select(MailDeletion.message_id)))),
     ).group_by(StatementTransaction.status)).all())
     messages = dict(db.execute(select(MailboxMessage.status, func.count()).where(
         MailboxMessage.organization_id == actor.organization_id,
     ).group_by(MailboxMessage.status)).all())
-    return {"statements": db.scalar(select(func.count()).select_from(MailStatement).where(MailStatement.organization_id == actor.organization_id)),
+    return {"statements": db.scalar(select(func.count()).select_from(MailStatement).where(MailStatement.organization_id == actor.organization_id, MailStatement.message_id.not_in(select(MailDeletion.message_id)))),
         "pending": counts.get("pending", 0), "confirmed": counts.get("confirmed", 0),
         "non_consumption": counts.get("non_consumption", 0), "ignored": counts.get("ignored", 0),
         "unsupported": messages.get("unsupported", 0),
+        "parsed": sum(messages.get(state, 0) for state in ("parsed", "needs_review")),
+        "failed": sum(count for state, count in messages.items() if state not in ("parsed", "needs_review", "pending_parse", "parse_queued", "parsing", "deleted")),
         "processing": sum(messages.get(state, 0) for state in ("pending_parse", "parse_queued", "parsing"))}
+
+
+@router.get("/deleted-messages")
+def deleted_messages(actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
+    return [{"message_id": value.message_id, "deleted_at": value.deleted_at} for value in db.scalars(
+        select(MailDeletion).where(MailDeletion.organization_id == actor.organization_id).order_by(MailDeletion.deleted_at.desc()))]
+
+
+@router.delete("/statements/{statement_id}", status_code=204)
+def delete_statement(statement_id: str, actor: Membership = ADMINISTRATOR, db: Session = DATABASE):
+    db.execute(update(Organization).where(Organization.id == actor.organization_id).values(name=Organization.name))
+    statement = db.get(MailStatement, statement_id)
+    if not statement or statement.organization_id != actor.organization_id:
+        raise HTTPException(404, "statement_not_found")
+    if db.get(MailDeletion, statement.message_id):
+        return
+    rows = list(db.scalars(select(StatementTransaction).where(StatementTransaction.statement_id == statement.id)))
+    ids = [row.consumption_id for row in rows if row.consumption_id]
+    # A refund from another source must not be left pointing at a removed expense.
+    external = db.scalar(select(Consumption.id).join(RefundLink, RefundLink.refund_id == Consumption.id).where(
+        RefundLink.original_id.in_(ids), Consumption.id.not_in(ids), Consumption.deleted_at.is_(None)))
+    if external:
+        raise HTTPException(409, "mail_has_external_refunds")
+    for consumption in db.scalars(select(Consumption).where(Consumption.id.in_(ids), Consumption.deleted_at.is_(None))):
+        before = ConsumptionRead.model_validate(consumption).model_dump_json()
+        consumption.deleted_at = utc_now()
+        consumption.version += 1
+        record(db, actor.organization_id, actor.user_id, consumption.id, "consumption.mail.retract", before=before)
+    message = db.get(MailboxMessage, statement.message_id)
+    db.add(MailDeletion(message_id=message.id, organization_id=actor.organization_id,
+        deleted_by=actor.user_id, previous_status=message.status))
+    message.status = "deleted"
+    record(db, actor.organization_id, actor.user_id, message.id, "mailbox.delete",
+        after=json.dumps({"statement_id": statement.id, "retracted_consumptions": ids}))
+    db.commit()
 
 
 @router.get("/messages")
@@ -286,6 +388,8 @@ def apply_review(transaction_id, payload, actor, db, automatic=False):
     if locked.rowcount != 1:
         raise HTTPException(409, "transaction_already_reviewed")
     row = db.get(StatementTransaction, transaction_id)
+    if db.get(MailDeletion, db.get(MailStatement, row.statement_id).message_id):
+        raise HTTPException(409, "mail_deleted")
     candidate = json.loads(row.candidate_json)
     if payload.action == "ignore":
         row.status = "ignored"
@@ -357,7 +461,7 @@ def apply_review(transaction_id, payload, actor, db, automatic=False):
 
 def auto_confirm_pending(organization_id=None, factory=SessionLocal):
     with factory() as db:
-        query = select(StatementTransaction).where(StatementTransaction.status == "pending")
+        query = select(StatementTransaction).where(StatementTransaction.status == "pending", StatementTransaction.statement_id.in_(select(MailStatement.id).where(MailStatement.message_id.not_in(select(MailDeletion.message_id)))))
         if organization_id:
             query = query.where(StatementTransaction.organization_id == organization_id)
         rows = list(db.scalars(query.order_by(StatementTransaction.id)))

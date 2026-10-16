@@ -29,7 +29,10 @@
     "previous": "Previous",
     "next": "Next",
     "unset": "Not set",
-    "pagePosition": "Page {page} of {pages} · {count, plural, one {# record} other {# records}}"
+    "pagePosition": "Page {page} of {pages} · {count, plural, one {# record} other {# records}}",
+    "perPage": "Rows per page",
+    "jumpPage": "Go to page",
+    "goPage": "Go"
   },
   "auth": {
     "connectionFailed": "Connection failed",
@@ -174,7 +177,9 @@
     "bankType": "Bank",
     "chooseBank": "Select a bank",
     "bankCMB": "China Merchants Bank",
-    "separateDrivers": "The mailbox provider controls connection and retrieval; the bank controls statement parsing. Initial retrieval includes matching historical messages without a start date."
+    "separateDrivers": "The mailbox provider controls connection and retrieval; the bank controls statement parsing. Initial retrieval includes matching historical messages without a start date.",
+    "recentOnly": "Only retrieve emails from the last 12 months",
+    "recentOnlyHelp": "Uses a rolling 12-month window in the organization’s time zone, based on the email received date. Uncheck to include older emails. Previously saved data is retained."
   },
   "distribution": {
     "projectUnavailable": "Budget item unavailable",
@@ -451,7 +456,9 @@
     "linked_refund_read_only": "Expenses with linked refunds retain their original facts and cannot be edited or deleted directly.",
     "refund_distribution_follows_original": "Refund allocations follow the original expense. Change the original allocation instead.",
     "automatic_item_not_found": "Automation not found or access denied.",
-    "automatic_item_exists": "An automation for this mailbox and bank already exists."
+    "automatic_item_exists": "An automation for this mailbox and bank already exists.",
+    "mail_deleted": "This email has been deleted.",
+    "mail_has_external_refunds": "Expenses in this email have refunds from another source. Resolve those refunds before deleting."
   },
   "languageName": "English",
   "metadata": {
@@ -479,7 +486,7 @@
     "ignored": "Ignored",
     "non_consumption": "Repayments excluded",
     "unsupported": "Unsupported messages",
-    "processing": "Parsing",
+    "processing": "Awaiting parsing",
     "cmb": "CMB statement",
     "unknownBank": "Unrecognized statement",
     "pendingCount": "{count, plural, one {# transaction to review} other {# transactions to review}}",
@@ -551,7 +558,15 @@
     "merchant_similar": "Similar merchant",
     "amount_exact": "Refund equals the remaining refundable amount",
     "partial_refund": "Eligible for a partial refund",
-    "time_distance": "Expense occurred {days, plural, one {# day} other {# days}} before the refund"
+    "time_distance": "Expense occurred {days, plural, one {# day} other {# days}} before the refund",
+    "mailList": "Emails and statements",
+    "deleteMail": "Delete email and parsed results",
+    "deletionHistory": "View deletion history",
+    "noDeleted": "No deleted emails",
+    "deleteConfirm": "Delete and reverse entries",
+    "deleteHelp": "Delete this email and its parsed results, and reverse the expenses and refunds created from it. A deletion record is retained so future retrievals will skip this email.",
+    "parsed": "Parsed successfully",
+    "failed": "Parsing failed"
   },
   "mailReviewReasons": {
     "review_required": "Manual review required",
@@ -569,7 +584,11 @@
     "refund_accounting_required": "Link this refund to its original expense",
     "possible_duplicate": "Possible duplicate; verify before confirming",
     "unknown": "Manual attention required",
-    "original_consumption_required": "Link this refund to its original expense"
+    "original_consumption_required": "Link this refund to its original expense",
+    "no_transactions": "Recognized; no transactions",
+    "encrypted_pdf": "Password-protected PDF",
+    "pdf_text_unrecognized": "PDF transactions not recognized",
+    "duplicate_statement": "Duplicate statement automatically skipped"
   },
   "automatic": {
     "heading": "Record spending automatically. Review refunds yourself.",
@@ -584,6 +603,18 @@
     "configure": "Configure automation",
     "empty": "No automations yet",
     "emptyHelp": "Choose a mailbox provider and bank, then enter your email address and authorization code.",
-    "retry": "Reload automations"
+    "retry": "Reload automations",
+    "retrievedMessages": "Messages retrieved",
+    "mailboxTotal": "Total messages saved from this mailbox",
+    "nextRetrieval": "Next scheduled retrieval",
+    "lastRetrieval": "Last retrieval",
+    "newMessages": "{count} new messages",
+    "retrieving": "Retrieving…",
+    "unparsedMessages": "Pending: {count}",
+    "parsedMessages": "Succeeded: {count}",
+    "failedMessages": "Failed: {count}",
+    "delete": "Delete automation",
+    "deleteHelp": "Stop manual and scheduled retrieval for this automation. Parsed statements, expenses, refunds and email deduplication records are retained.",
+    "cancel": "Cancel"
   }
 }

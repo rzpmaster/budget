@@ -29,7 +29,10 @@
     "previous": "上一页",
     "next": "下一页",
     "unset": "待填写",
-    "pagePosition": "第 {page} 页 / 共 {pages} 页 · 共 {count} 条"
+    "pagePosition": "第 {page} 页 / 共 {pages} 页 · 共 {count} 条",
+    "perPage": "每页条数",
+    "jumpPage": "跳至页码",
+    "goPage": "跳转"
   },
   "auth": {
     "connectionFailed": "连接失败",
@@ -174,7 +177,9 @@
     "bankType": "银行类型",
     "chooseBank": "请选择银行类型",
     "bankCMB": "招商银行",
-    "separateDrivers": "邮箱类型仅决定邮件连接和拉取，银行类型仅决定账单解析。首次拉取匹配发件人的历史邮件，不需要设置开始日期。"
+    "separateDrivers": "邮箱类型仅决定邮件连接和拉取，银行类型仅决定账单解析。首次拉取匹配发件人的历史邮件，不需要设置开始日期。",
+    "recentOnly": "仅拉取最近 12 个月的邮件",
+    "recentOnlyHelp": "按组织时区，每次拉取时动态计算最近 12 个月，以邮件接收日期筛选。取消勾选后可拉取更早的邮件；已保存的数据不受影响。"
   },
   "distribution": {
     "projectUnavailable": "项目已不可用",
@@ -451,7 +456,9 @@
     "linked_refund_read_only": "已关联退款的消费需保留原始金额和日期，暂不支持直接修改或删除",
     "refund_distribution_follows_original": "退款预算归属跟随原消费，请修改原消费归属",
     "automatic_item_not_found": "自动项不存在或无权访问",
-    "automatic_item_exists": "该邮箱和银行的自动项已存在"
+    "automatic_item_exists": "该邮箱和银行的自动项已存在",
+    "mail_deleted": "邮件已删除，不能继续审核",
+    "mail_has_external_refunds": "此邮件中的消费关联了其他来源的退款，请先处理这些退款后再删除。"
   },
   "languageName": "简体中文",
   "metadata": {
@@ -479,7 +486,7 @@
     "ignored": "已忽略",
     "non_consumption": "已排除还款",
     "unsupported": "未支持邮件",
-    "processing": "正在解析",
+    "processing": "待解析",
     "cmb": "招商银行账单",
     "unknownBank": "未识别账单",
     "pendingCount": "{count} 条待审核",
@@ -551,7 +558,15 @@
     "merchant_similar": "商户相似",
     "amount_exact": "退款等于剩余可退金额",
     "partial_refund": "可作为部分退款",
-    "time_distance": "消费发生于退款前 {days} 天"
+    "time_distance": "消费发生于退款前 {days} 天",
+    "mailList": "邮件与账单",
+    "deleteMail": "删除邮件及解析",
+    "deletionHistory": "查看删除记录",
+    "noDeleted": "暂无删除记录",
+    "deleteConfirm": "删除并撤销入账",
+    "deleteHelp": "删除此邮件及解析结果，并撤销该邮件生成的消费和退款。保留删除记录，后续拉取不会再次处理此邮件。",
+    "parsed": "解析成功",
+    "failed": "解析失败"
   },
   "mailReviewReasons": {
     "review_required": "需要人工审核",
@@ -569,7 +584,11 @@
     "refund_accounting_required": "需要确认退款对应的原消费",
     "possible_duplicate": "疑似重复，请核对后确认",
     "unknown": "需要人工处理",
-    "original_consumption_required": "需要确认退款对应的原消费"
+    "original_consumption_required": "需要确认退款对应的原消费",
+    "no_transactions": "已识别，无消费明细",
+    "encrypted_pdf": "PDF 已加密，需要解密密码",
+    "pdf_text_unrecognized": "PDF 交易明细未识别",
+    "duplicate_statement": "同一账单，已自动去重"
   },
   "automatic": {
     "heading": "让消费自动记下来，退款由你确认。",
@@ -584,6 +603,18 @@
     "configure": "配置自动项",
     "empty": "还没有自动记账项",
     "emptyHelp": "选择邮箱类型和银行类型，填写邮箱与授权码即可添加。",
-    "retry": "重新读取自动项"
+    "retry": "重新读取自动项",
+    "retrievedMessages": "已拉取邮件",
+    "mailboxTotal": "该邮箱已保存的邮件总数",
+    "nextRetrieval": "下次拉取",
+    "lastRetrieval": "上次拉取",
+    "newMessages": "新增 {count} 封",
+    "retrieving": "正在拉取…",
+    "unparsedMessages": "待解析：{count} 封",
+    "parsedMessages": "解析成功：{count} 封",
+    "failedMessages": "解析失败：{count} 封",
+    "delete": "删除自动项",
+    "deleteHelp": "删除后停止此自动项的手动和定时拉取，已解析的账单、消费、退款及邮件去重记录全部保留。",
+    "cancel": "取消"
   }
 }

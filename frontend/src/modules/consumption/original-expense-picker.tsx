@@ -8,7 +8,7 @@ import {ErrorNotice} from "@/shared/ui";
 import {useMoney} from "@/i18n/money";
 import type {Consumption} from "@/shared/types";
 
-export function OriginalExpensePicker({currency, selected, onSelect}: {currency: string; selected: Consumption | null; onSelect: (item: Consumption | null) => void}) {
+export function OriginalExpensePicker({currency, occurredOn, selected, onSelect}: {currency: string; occurredOn: string; selected: Consumption | null; onSelect: (item: Consumption | null) => void}) {
   const text = useTranslations("mailReview");
   const money = useMoney();
   const {organization} = useWorkspace();
@@ -22,7 +22,7 @@ export function OriginalExpensePicker({currency, selected, onSelect}: {currency:
     const timer = setTimeout(() => setSearch(query.trim()), 200);
     return () => clearTimeout(timer);
   }, [query]);
-  const result = useLoad<Consumption[]>(`/organizations/${organization.id}/consumptions/refund-options?currency=${currency}&search=${encodeURIComponent(search)}`);
+  const result = useLoad<Consumption[]>(/^\d{4}-\d{2}-\d{2}$/.test(occurredOn) ? `/organizations/${organization.id}/consumptions/refund-options?currency=${currency}&occurred_on=${encodeURIComponent(occurredOn)}&search=${encodeURIComponent(search)}` : null);
   const loading = result.loading || query.trim() !== search;
   const options = loading ? [] : result.data ?? [];
   const label = (item: Consumption) => `${item.occurred_on} · ${item.merchant || item.description || text("missing")} · ${money(item.net_amount ?? item.amount, item.currency)}`;

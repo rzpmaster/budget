@@ -42,7 +42,7 @@ def statement_mail(rows=None, month=True, charset="utf-8"):
 
 def test_cmb_parser_separate_tables_dates_types_and_encoding():
     parsed = parse_message(statement_mail(charset="gb18030"))
-    assert parsed.parser == "cmb_html_statement" and parsed.version == "1.0.0"
+    assert parsed.parser == "cmb_html_statement" and parsed.version == "1.1.0"
     assert parsed.reason == "review_required" and len(parsed.transactions) == 4
     expense, refund, repayment, installment = parsed.transactions
     assert expense["occurred_on"] == "2026-12-30" and expense["posted_on"] == "2027-01-01"
@@ -64,7 +64,7 @@ def test_missing_year_bad_fields_and_unsupported_attachment_remain_reviewable():
     message["Subject"] = "招商银行信用卡电子盖章账单"
     message.set_content("请查收附件")
     message.add_attachment(b"%PDF encrypted sample", maintype="application", subtype="octet-stream", filename="statement.pdf")
-    assert parse_message(message.as_bytes()).reason == "unsupported_attachment"
+    assert parse_message(message.as_bytes()).reason == "pdf_text_unrecognized"
     assert parse_message(b"Subject: Unrelated\r\n\r\nhello").reason == "unsupported_bank"
 
 
@@ -93,7 +93,7 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             assert (await owner.post(path + "/parse")).json()["queued"] == 1
             db.expire_all()
             statements = (await owner.get(path + "/statements")).json()
-            assert len(statements) == 1 and statements[0]["parser_version"] == "1.0.0"
+            assert len(statements) == 1 and statements[0]["parser_version"] == "1.1.0"
             assert statements[0]["total"] == 4 and statements[0]["pending"] == 3
             assert statements[0]["non_consumption"] == 1 and statements[0]["card_tails"] == ["1234"]
             assert statements[0]["start_date"] == "2026-12-30"
@@ -297,4 +297,127 @@ def test_automatic_expenses_and_linked_partial_full_refunds(context):
             distribution = (await owner.get(path + "/distribution?year=2026")).json()
             assert distribution["total"] == 1
 
+    asyncio.run(scenario())
+
+
+def test_legacy_alert_and_html_attachment():
+    from email.message import EmailMessage
+    from app.consumption.parsers import parse_message
+    html = """<table><tr><td></td><td>卡号末四位</td><td>交易日期</td><td>时间</td><td>币别</td><td>商户名称</td><td>交易金额</td></tr><tr><td></td><td>1234</td><td>20171010</td><td>18:00:00</td><td>人民币</td><td>消费 测试商店</td><td>18.80</td></tr></table>"""
+    message = EmailMessage()
+    message["Subject"] = "信用管家消费提醒"
+    message.set_content("See attachment")
+    message.add_attachment(html.encode(), maintype="application", subtype="octet-stream", filename="statement.htm")
+    result = parse_message(message.as_bytes(), "cmb")
+    assert len(result.transactions) == 1
+    assert result.transactions[0]["occurred_on"] == "2017-10-10"
+    assert result.transactions[0]["currency"] == "CNY"
+    assert result.transactions[0]["issues"] == []
+
+
+def test_non_transaction_notice_is_recognized():
+    from email.message import EmailMessage
+    from app.consumption.parsers import parse_message
+    message = EmailMessage()
+    message["Subject"] = "欢迎申请招行信用卡，点击查询办卡进度"
+    message.set_content("<html></html>", subtype="html")
+    assert parse_message(message.as_bytes(), "cmb").reason == "no_transactions"
+
+
+def test_pdf_statement_text(monkeypatch):
+    from app.consumption import parsers
+    class Page:
+        def extract_text(self):
+            return "账单日 2026年07月17日\n交易日 记账日 交易摘要 人民币金额 卡号末四位\n07/01 07/02 测试商店 18.80 1234 18.80(CN)\n07/03 07/04 测试退款 -8.00 1234 -8.00(CN)"
+    class Reader:
+        is_encrypted = False
+        pages = [Page()]
+    monkeypatch.setattr(parsers, "PdfReader", lambda source: Reader())
+    result = parsers.parse_pdf(b"synthetic")
+    assert len(result.transactions) == 2
+    assert result.transactions[0]["occurred_on"] == "2026-07-01"
+    assert result.transactions[1]["kind"] == "refund"
+    assert result.transactions[1]["issues"] == ["original_consumption_required"]
+
+
+def test_cross_format_statement_identity_requires_all_rows_and_multiplicity():
+    from app.consumption.mail_parsing import same_statement
+    row = dict(occurred_on="2026-07-01", currency="CNY", card_tail="1234", kind="expense", amount="18.80", merchant="测试商户名称足够长用于PDF截断匹配有限公司")
+    short = {**row, "merchant": row["merchant"][:14], "amount": "18.8"}
+    assert same_statement([short, short], [row, row])
+    assert not same_statement([short], [row, row])
+    assert not same_statement([short], [{**row, "amount": "19"}])
+    assert not same_statement([short], [{**row, "merchant": "其他商店"}])
+    assert not same_statement([short], [{**row, "occurred_on": "2026-07-02"}])
+
+
+def test_delete_mail_retracts_entries_and_keeps_tombstone(context):
+    application, db = context
+    async def scenario():
+        async with client(application) as owner:
+            await register(owner)
+            org = await organization(owner)
+            message = MailboxMessage(organization_id=org, mailbox_email="123@qq.com", uid_validity="1", uid="99", encrypted_source=cipher().encrypt(statement_mail()).decode())
+            db.add(message)
+            db.commit()
+            service.parse_cached(message.id, lambda: Session(db.bind))
+            db.expire_all()
+            statement = db.scalar(select(service.MailStatement).where(service.MailStatement.message_id == message.id))
+            base = f"/api/v1/organizations/{org}/mailbox"
+            pending = db.scalar(select(service.StatementTransaction).where(service.StatementTransaction.statement_id == statement.id, service.StatementTransaction.status == "pending"))
+            assert (await owner.delete(base + f"/statements/{statement.id}")).status_code == 204
+            db.expire_all()
+            assert db.get(MailboxMessage, message.id).status == "deleted"
+            assert db.get(service.MailDeletion, message.id)
+            assert not list(db.scalars(select(Consumption).where(Consumption.organization_id == org, Consumption.deleted_at.is_(None))))
+            assert (await owner.get(base + "/statements")).json() == []
+            assert (await owner.get(base + "/review-summary")).json()["pending"] == 0
+            assert len((await owner.get(base + "/deleted-messages")).json()) == 1
+            assert (await owner.post(base + f"/transactions/{pending.id}/review", json={"version": pending.version, "action": "ignore"})).status_code == 409
+            service.parse_cached(message.id, lambda: Session(db.bind))
+            assert db.get(MailboxMessage, message.id).status == "deleted"
+            assert (await owner.delete(base + f"/statements/{statement.id}")).status_code == 204
+    asyncio.run(scenario())
+
+
+def test_statement_date_order_precedes_pagination(context):
+    from types import SimpleNamespace
+    from datetime import datetime
+    application, db = context
+    async def setup():
+        async with client(application) as owner:
+            await register(owner)
+            return await organization(owner)
+    org = asyncio.run(setup())
+    for index, day in enumerate(["2025-10-17", "2026-09-17", "2026-01-17", None]):
+        message = MailboxMessage(organization_id=org, mailbox_email="123@qq.com", uid_validity="1", uid=str(index), encrypted_source="", status="parsed")
+        db.add(message)
+        db.flush()
+        statement = service.MailStatement(organization_id=org, message_id=message.id, parser="test", parser_version="1", reason="review_completed", content_hash=str(index), parsed_at=datetime(2026, 10, 16, index))
+        db.add(statement)
+        db.flush()
+        if day:
+            db.add(service.StatementTransaction(organization_id=org, statement_id=statement.id, position=0, candidate_json=json.dumps({"occurred_on":day}), fingerprint=str(index), status="ignored"))
+    db.commit()
+    actor = SimpleNamespace(organization_id=org)
+    assert service.list_statements(0, 1, actor, db)[0]["end_date"] == "2026-09-17"
+    assert service.list_statements(1, 1, actor, db)[0]["end_date"] == "2026-01-17"
+    assert service.list_statements(3, 1, actor, db)[0]["end_date"] is None
+
+
+def test_refund_options_exclude_later_expenses(context):
+    application, db = context
+    async def scenario():
+        async with client(application) as owner:
+            user_id = await register(owner)
+            org = await organization(owner)
+            for day in [date(2026, 1, 1), date(2026, 1, 10), date(2026, 1, 11)]:
+                db.add(Consumption(organization_id=org, created_by=user_id, occurred_on=day, accounting_on=day, amount=Decimal("10"), currency="CNY", kind="expense", merchant="Filter shop", source="manual", status="confirmed"))
+            db.commit()
+            path = f"/api/v1/organizations/{org}/consumptions/refund-options"
+            response = await owner.get(path + "?currency=CNY&search=Filter&occurred_on=2026-01-10")
+            assert response.status_code == 200
+            assert [r["occurred_on"] for r in response.json()] == ["2026-01-10", "2026-01-01"]
+            assert len((await owner.get(path + "?occurred_on=2026-01-01")).json()) == 1
+            assert (await owner.get(path + "?occurred_on=invalid")).status_code == 422
     asyncio.run(scenario())
