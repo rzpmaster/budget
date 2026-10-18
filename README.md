@@ -26,6 +26,15 @@ flowchart LR
 
 ## Docker 部署
 
+项目提供两种部署方式：
+
+- 源码构建：服务器从当前工作区构建镜像，适合开发、内网部署或需要自行修改代码的场景。
+- 镜像部署：服务器直接拉取 GitHub Actions 在 main 分支发布到 GitHub Container Registry 的镜像，适合生产部署；应用内可以检查并更新容器。
+
+两种方式都使用同一份 .env.docker 环境文件，并把 SQLite 数据保存在 budget-data Docker 命名卷中。
+
+### 方式一：源码构建
+
 ### 1. 准备环境变量
 
 复制模板：
@@ -73,8 +82,26 @@ docker compose --env-file .env.docker up -d --build
 
 业务数据位于 `budget-data` 命名卷。备份时同时保存该卷和 `.env.docker` 中的 `MAILBOX_ENCRYPTION_KEY`；恢复数据时必须使用原密钥。
 
+### 方式二：使用发布镜像
+
+此方式要求仓库 main 分支已经由 GitHub Actions 成功构建镜像。首次部署仍先复制并填写 .env.docker，其中还必须填写 UPDATER_TOKEN。可用任意密码管理器生成一个长随机值。
+
+如果 GitHub Container Registry 包是私有的，先使用具有 read:packages 权限的 GitHub token 登录：
+
+    docker login ghcr.io
+
+拉取并启动最新 main 镜像：
+
+    docker compose --env-file .env.docker -f compose.images.yaml pull
+    docker compose --env-file .env.docker -f compose.images.yaml up -d
+
+默认 IMAGE_TAG=latest，始终指向 main 的最新成功构建。需要可复现部署时，将 IMAGE_TAG 改成某次 main 合并提交的完整 SHA；CI 同时发布这个不可变标签。
+
+镜像部署的“偏好设置”页面会显示前端构建版本。组织管理员点击“检查并更新”后，后端会通知内部更新器拉取 latest 并重建 web 和 API 容器。更新期间服务会短暂重启；检测到新的前端构建后，页面会自动刷新。更新器没有对外暴露端口，UPDATER_TOKEN 不能泄露。
+
 ## 文档
 
 - [开发与运行指南](docs/DEVELOPMENT_GUIDE.md)：开发进度、接口说明、本地运行和测试方式
 - [需求文档](docs/REQUIREMENTS.md)：产品范围与业务规则
 - [技术设计](docs/TECHNICAL_DESIGN.md)：模块边界和实现设计
+- [GitHub 交付与更新](docs/GITHUB_DELIVERY.md)：CI、分支保护、镜像发布和应用内更新的工作方式

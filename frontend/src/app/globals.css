@@ -105,6 +105,10 @@ select,.organization-switch select{vertical-align:middle}
 .automatic-stats small,.automatic-history {color:var(--muted);font-size:13px;}
 .automatic-history {display:flex;flex-wrap:wrap;gap:8px 24px;padding:4px 0;}
 .automatic-spinning {animation:automatic-spin 1s linear infinite;}
+.update-check {display:flex; align-items:center; justify-content:space-between; gap:1rem; padding-top:1.5rem; margin-top:1.5rem; border-top:1px solid var(--line);}
+.update-check h3, .update-check p {margin:0;}
+.update-check small {display:block; margin-top:.35rem; color:var(--muted);}
+.update-check button {display:inline-flex; align-items:center; gap:.45rem; white-space:nowrap;}
 @keyframes automatic-spin {to {transform:rotate(360deg);}}
 @media(max-width:600px) {.automatic-stats {grid-template-columns:1fr;gap:20px;}.automatic-card-header button {font-size:13px;}}
 @media(prefers-reduced-motion:reduce) {.automatic-spinning {animation:none;}}

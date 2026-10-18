@@ -15,6 +15,7 @@ import { DistributionView } from "@/modules/distribution/view";
 import { AnalysisView } from "@/modules/analysis/view";
 import { Preferences, usePreferences } from "@/shared/preferences";
 import {TimezoneSettings} from "@/shared/timezone-settings";
+import {UpdateCheck} from "@/shared/update-check";
 import { Workspace, type Tab } from "@/shared/context";
 import { useAction, useLoad } from "@/shared/hooks";
 import { ErrorNotice, Loading, Modal } from "@/shared/ui";
@@ -67,5 +68,5 @@ function SignedIn({ user, logout }: {
 function PreferenceView() {
     const text = useTranslations("application");
     const { language, theme, setLanguage, setTheme, t } = usePreferences();
-    return <><div className="section-intro"><p>PERSONAL PREFERENCES</p><h2>{t("settings")}</h2><span>{t("local")}</span></div><section className="panel preference-panel"><h3>{t("theme")}</h3><div className="choice-grid">{(["light", "dark", "system"] as const).map(value => <button key={value} aria-pressed={theme === value} className={theme === value ? "chosen" : ""} onClick={() => setTheme(value)}><span className={`theme-preview ${value}`}/><b>{t(value)}</b></button>)}</div><h3>{t("language")}</h3><div className="segmented">{locales.map(locale => <button key={locale} aria-pressed={language === locale} onClick={() => setLanguage(locale)}>{catalogs[locale].languageName}</button>)}</div><p className="muted">{text("chooseTheLanguageUsedThroughoutTheInterface")}</p><TimezoneSettings/></section></>;
+    return <><div className="section-intro"><p>PERSONAL PREFERENCES</p><h2>{t("settings")}</h2><span>{t("local")}</span></div><section className="panel preference-panel"><h3>{t("theme")}</h3><div className="choice-grid">{(["light", "dark", "system"] as const).map(value => <button key={value} aria-pressed={theme === value} className={theme === value ? "chosen" : ""} onClick={() => setTheme(value)}><span className={`theme-preview ${value}`}/><b>{t(value)}</b></button>)}</div><h3>{t("language")}</h3><div className="segmented">{locales.map(locale => <button key={locale} aria-pressed={language === locale} onClick={() => setLanguage(locale)}>{catalogs[locale].languageName}</button>)}</div><p className="muted">{text("chooseTheLanguageUsedThroughoutTheInterface")}</p><TimezoneSettings/><UpdateCheck/></section></>;
 }

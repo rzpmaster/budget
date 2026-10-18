@@ -21,6 +21,18 @@
     "createANewLedger": "创建一个新账本",
     "chooseTheLanguageUsedThroughoutTheInterface": "选择界面显示语言，切换后立即生效。"
   },
+  "updates": {
+    "title": "应用更新",
+    "currentVersion": "当前版本：{version}",
+    "checkAndUpdate": "检查并更新",
+    "checking": "检查中…",
+    "checkHelp": "检查镜像仓库并将容器更新到最新主分支版本。",
+    "updateStarted": "已发起更新，服务恢复后会自动刷新页面。",
+    "upToDate": "当前已经是最新版本。",
+    "checkFailed": "无法发起更新，请稍后重试。",
+    "adminOnly": "仅组织管理员可以更新应用。",
+    "sourceBuild": "当前是源码构建部署，请在服务器上重新构建并启动。"
+  },
   "common": {
     "loadingYourLedger": "正在读取账本…",
     "close": "关闭",

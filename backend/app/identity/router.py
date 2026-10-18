@@ -1,10 +1,11 @@
 import hashlib
 import hmac
 import secrets
+import urllib.request
 from datetime import timedelta, UTC
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -158,6 +159,32 @@ def update_timezone(payload: TimezoneInput, actor: Membership = Depends(administ
     record(db, actor.organization_id, actor.user_id, organization.id, "organization.timezone", before=before, after=payload.timezone)
     db.commit()
     return {"timezone": organization.timezone}
+
+
+def trigger_container_update() -> None:
+    if not settings.updater_url or not settings.updater_token:
+        return
+    request = urllib.request.Request(
+        settings.updater_url,
+        method="POST",
+        headers={"Authorization": f"Bearer {settings.updater_token.get_secret_value()}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
+@router.post("/organizations/{organization_id}/system/update", status_code=202)
+def update_application(background_tasks: BackgroundTasks, actor: Membership = Depends(administrator),
+                       db: Session = Depends(get_db)):
+    if not settings.updater_url or not settings.updater_token:
+        raise HTTPException(503, "应用更新未配置")
+    record(db, actor.organization_id, actor.user_id, actor.organization_id, "system.update")
+    db.commit()
+    background_tasks.add_task(trigger_container_update)
+    return {"status": "updating"}
 
 
 class AccessInput(BaseModel):
