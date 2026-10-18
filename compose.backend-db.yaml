@@ -1,6 +1,0 @@
-services:
-  api:
-    # Keep SQLite's database and -wal/-shm sidecar files in the deployment
-    # directory beside backend/buget.db.
-    volumes:
-      - ./backend:/data
