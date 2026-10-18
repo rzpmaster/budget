@@ -99,6 +99,15 @@ docker compose --env-file .env.docker up -d --build
 
 镜像部署的“偏好设置”页面会显示前端构建版本。组织管理员点击“检查并更新”后，后端会通知内部更新器拉取 latest 并重建 web 和 API 容器。更新期间服务会短暂重启；检测到新的前端构建后，页面会自动刷新。更新器没有对外暴露端口，UPDATER_TOKEN 不能泄露。
 
+#### 使用 backend/buget.db 作为测试数据库
+
+默认配置使用 Docker 命名卷。若要使用部署目录中的 backend/buget.db，先确保服务器上存在该文件，然后叠加 compose.backend-db.yaml：
+
+    test -f backend/buget.db
+    docker compose --project-name buget-test --env-file .env.docker -f compose.images.yaml -f compose.backend-db.yaml up -d
+
+该覆盖配置把整个 backend 目录挂载到容器的 /data，确保 SQLite 的 budget.db、budget.db-wal 和 budget.db-shm 始终保存在同一处。请仅将测试数据库复制到服务器；不要把正式数据库用于测试实例。
+
 ## 文档
 
 - [开发与运行指南](docs/DEVELOPMENT_GUIDE.md)：开发进度、接口说明、本地运行和测试方式
