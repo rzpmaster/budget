@@ -19,8 +19,8 @@ from app.identity.models import Membership
 
 
 @pytest.fixture(name="context")
-def parsing_context():
-    yield from shared_context.__wrapped__()
+def parsing_context(monkeypatch):
+    yield from shared_context.__wrapped__(monkeypatch)
 
 
 def statement_mail(rows=None, month=True, charset="utf-8"):

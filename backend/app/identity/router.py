@@ -106,6 +106,8 @@ def create_organization(payload: OrganizationInput, user: User = Depends(current
     db.flush()
     db.add(Membership(organization_id=organization.id, user_id=user.id, role="admin"))
     record(db, organization.id, user.id, organization.id, "organization.create")
+    from app.distribution.default_rules import seed_default_rules
+    seed_default_rules(db, organization.id, user.id)
     db.commit()
     return {"id": organization.id, "name": organization.name, "role": "admin",
             "currency": organization.currency, "timezone": organization.timezone}

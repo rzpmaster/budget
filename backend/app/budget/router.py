@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, delete
@@ -10,17 +11,20 @@ from app.budget.flatten import FlatBudgetMigration
 from app.budget.schemas import (
     Allocation, AllocationPreset, AllocationsUpdate, BudgetCreate, BudgetRead, BudgetUpdate,
     CopyBudget, Correction, ItemCreate, ItemUpdate, Version, TagWrite,
+    TagColorsWrite, TagGroupOrderWrite, TagGroupWrite,
 )
 from app.budget.service import (
     allocations_for, edit, find_budget, find_item, items_for, quantum,
-    set_allocations, set_tags, snapshot, validate, validate_money,
+    set_allocations, set_tags, snapshot, validate, validate_money, first_tag_group, tag_group_order,
+    shared_tag_color, synchronize_budget_tags, inherit_budget_tags,
 )
 from app.core.audit import record
 from app.core.database import get_db, utc_now
 from app.identity.access import administrator, current_member
-from app.identity.models import Membership
+from app.identity.models import Membership, Organization
 
 router = APIRouter(prefix="/api/v1/organizations/{organization_id}/budgets", tags=["budget"])
+MAX_BUDGET_TAG_GROUPS = 7
 
 
 @router.get("", response_model=list[BudgetRead])
@@ -31,7 +35,8 @@ def list_budgets(actor: Membership = Depends(current_member), db: Session = Depe
     return [snapshot(db, budget) for budget in budgets]
 
 
-def insert_budget(db: Session, actor: Membership, payload: BudgetCreate) -> AnnualBudget:
+def insert_budget(db: Session, actor: Membership, payload: BudgetCreate, inherit_tags: bool = True) -> AnnualBudget:
+    db.scalar(select(Organization.id).where(Organization.id == actor.organization_id).with_for_update())
     budget = AnnualBudget(organization_id=actor.organization_id, created_by=actor.user_id,
                           **payload.model_dump())
     db.add(budget)
@@ -41,6 +46,8 @@ def insert_budget(db: Session, actor: Membership, payload: BudgetCreate) -> Annu
         db.rollback()
         raise HTTPException(409, "该组织该年度已有预算") from None
     db.add(FlatBudgetMigration(budget_id=budget.id))
+    if inherit_tags:
+        inherit_budget_tags(db, budget)
     return budget
 
 
@@ -195,12 +202,13 @@ def copy_budget(budget_id: str, payload: CopyBudget, actor: Membership = Depends
             raise HTTPException(422, "复制预算不能隐式转换币种")
         values = payload.model_dump(exclude={"source_version"})
         values["currency"] = source.currency
-        target = insert_budget(db, actor, BudgetCreate(**values))
+        target = insert_budget(db, actor, BudgetCreate(**values), inherit_tags=False)
+        target.group_order = source.group_order
         source_items = items_for(db, source.id)
         allocations = allocations_for(db, source_items)
         tag_mapping = {}
         for tag in db.scalars(select(BudgetTag).where(BudgetTag.budget_id == source.id)):
-            created_tag = BudgetTag(budget_id=target.id, name=tag.name, color=tag.color)
+            created_tag = BudgetTag(budget_id=target.id, name=tag.name, color=tag.color, group_key=tag.group_key)
             db.add(created_tag)
             db.flush()
             tag_mapping[tag.id] = created_tag.id
@@ -229,33 +237,87 @@ def copy_budget(budget_id: str, payload: CopyBudget, actor: Membership = Depends
 @router.post("/{budget_id}/tags", response_model=BudgetRead, status_code=201)
 def create_tag(budget_id: str, payload: TagWrite, actor: Membership = Depends(administrator),
                db: Session = Depends(get_db)):
-    with edit(db, actor, budget_id, payload.version, "budget.tag.create") as budget:
+    with edit(db, actor, budget_id, payload.version, "budget.tag.create", tag_metadata=True) as budget:
         if db.scalar(select(BudgetTag.id).where(BudgetTag.budget_id == budget.id, BudgetTag.name == payload.name)):
             raise HTTPException(422, "标签名称不能重复")
-        db.add(BudgetTag(budget_id=budget.id, name=payload.name, color=payload.color))
+        color = shared_tag_color(db, budget, payload.name, payload.color)
+        db.add(BudgetTag(budget_id=budget.id, name=payload.name, color=color,
+                 group_key=first_tag_group(db, budget)))
+        synchronize_budget_tags(db, budget, actor.user_id)
+    return snapshot(db, budget)
+
+
+@router.put("/{budget_id}/tags/colors", response_model=BudgetRead)
+def reset_tag_colors(budget_id: str, payload: TagColorsWrite,
+                      actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    with edit(db, actor, budget_id, payload.version, "budget.tag.colors.update", tag_metadata=True) as budget:
+        if len({entry.id for entry in payload.items}) != len(payload.items):
+            raise HTTPException(422, "标签不能重复")
+        tags = {tag.id: tag for tag in db.scalars(select(BudgetTag).where(BudgetTag.budget_id == budget.id))}
+        if any(entry.id not in tags for entry in payload.items):
+            raise HTTPException(404, "标签不存在或不属于当前预算")
+        for entry in payload.items:
+            tags[entry.id].color = entry.color
+        synchronize_budget_tags(db, budget, actor.user_id)
+    return snapshot(db, budget)
+
+
+@router.put("/{budget_id}/tag-groups/order", response_model=BudgetRead)
+def reorder_tag_groups(budget_id: str, payload: TagGroupOrderWrite,
+                        actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    with edit(db, actor, budget_id, payload.version, "budget.tag.groups.reorder", tag_metadata=True) as budget:
+        if len(set(payload.groups)) != len(payload.groups):
+            raise HTTPException(422, "标签组不能重复")
+        budget.group_order = json.dumps(payload.groups)
+        synchronize_budget_tags(db, budget, actor.user_id)
+    return snapshot(db, budget)
+
+
+@router.put("/{budget_id}/tags/{tag_id}/group", response_model=BudgetRead)
+def move_tag_group(budget_id: str, tag_id: str, payload: TagGroupWrite,
+                    actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
+    with edit(db, actor, budget_id, payload.version, "budget.tag.group.update", tag_metadata=True) as budget:
+        tags = list(db.scalars(select(BudgetTag).where(BudgetTag.budget_id == budget.id).order_by(BudgetTag.name)))
+        tag = next((tag for tag in tags if tag.id == tag_id), None)
+        if tag is None:
+            raise HTTPException(404, "标签不存在或不属于当前预算")
+        order = tag_group_order(budget, tags)
+        fallback = first_tag_group(db, budget)
+        current_groups = {entry.group_key or fallback for entry in tags}
+        next_groups = {payload.group_key if entry.id == tag.id else entry.group_key or fallback for entry in tags}
+        if len(next_groups) > MAX_BUDGET_TAG_GROUPS and len(next_groups) > len(current_groups):
+            raise HTTPException(422, f"预算标签最多 {MAX_BUDGET_TAG_GROUPS} 个分组，请先合并已有分组")
+        if payload.group_key not in order:
+            order.append(payload.group_key)
+        budget.group_order = json.dumps(order)
+        tag.group_key = payload.group_key
+        synchronize_budget_tags(db, budget, actor.user_id)
     return snapshot(db, budget)
 
 
 @router.put("/{budget_id}/tags/{tag_id}", response_model=BudgetRead)
 def update_tag(budget_id: str, tag_id: str, payload: TagWrite, actor: Membership = Depends(administrator),
                db: Session = Depends(get_db)):
-    with edit(db, actor, budget_id, payload.version, "budget.tag.update") as budget:
+    with edit(db, actor, budget_id, payload.version, "budget.tag.update", tag_metadata=True) as budget:
         tag = db.get(BudgetTag, tag_id)
         if not tag or tag.budget_id != budget.id:
             raise HTTPException(404, "标签不存在")
         if db.scalar(select(BudgetTag.id).where(BudgetTag.budget_id == budget.id, BudgetTag.name == payload.name, BudgetTag.id != tag_id)):
             raise HTTPException(422, "标签名称不能重复")
+        old_name = tag.name
         tag.name, tag.color = payload.name, payload.color
+        synchronize_budget_tags(db, budget, actor.user_id, {old_name: payload.name})
     return snapshot(db, budget)
 
 
 @router.post("/{budget_id}/tags/{tag_id}/delete", response_model=BudgetRead)
 def delete_tag(budget_id: str, tag_id: str, payload: Version, actor: Membership = Depends(administrator),
                db: Session = Depends(get_db)):
-    with edit(db, actor, budget_id, payload.version, "budget.tag.delete") as budget:
+    with edit(db, actor, budget_id, payload.version, "budget.tag.delete", tag_metadata=True) as budget:
         tag = db.get(BudgetTag, tag_id)
         if not tag or tag.budget_id != budget.id:
             raise HTTPException(404, "标签不存在")
         db.execute(delete(BudgetItemTag).where(BudgetItemTag.tag_id == tag_id))
         db.delete(tag)
+        synchronize_budget_tags(db, budget, actor.user_id)
     return snapshot(db, budget)

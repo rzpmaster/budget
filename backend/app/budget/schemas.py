@@ -90,6 +90,27 @@ class TagWrite(TagFields, Version):
 
 class TagRead(TagFields):
     id: str
+    group_key: str | None = None
+
+
+TagGroupKey = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+
+
+class TagGroupWrite(Version):
+    group_key: TagGroupKey
+
+
+class TagGroupOrderWrite(Version):
+    groups: list[TagGroupKey] = Field(min_length=1)
+
+
+class TagColorChange(Input):
+    id: str = Field(min_length=1)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class TagColorsWrite(Version):
+    items: list[TagColorChange] = Field(min_length=1)
 
 
 class BudgetRead(BudgetCreate):
@@ -100,3 +121,4 @@ class BudgetRead(BudgetCreate):
     items: list[ItemRead]
     total: Decimal | None
     tags: list[TagRead] = Field(default_factory=list)
+    group_order: list[str] = Field(default_factory=list)

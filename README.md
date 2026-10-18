@@ -77,7 +77,7 @@ docker compose --env-file .env.docker logs -f
 更新镜像时再次运行：
 
 ```sh
-docker compose --env-file .env.docker up -d --build
+docker compose --env-file .env.docker -f docker-compose.source.yaml up -d --build
 ```
 
 业务数据位于 `budget-data` 命名卷。备份时同时保存该卷和 `.env.docker` 中的 `MAILBOX_ENCRYPTION_KEY`；恢复数据时必须使用原密钥。
@@ -92,8 +92,8 @@ docker compose --env-file .env.docker up -d --build
 
 拉取并启动最新 main 镜像：
 
-    docker compose --env-file .env.docker -f compose.images.yaml pull
-    docker compose --env-file .env.docker -f compose.images.yaml up -d
+    docker compose --env-file .env.docker pull
+    docker compose --env-file .env.docker up -d
 
 默认 IMAGE_TAG=latest，始终指向 main 的最新成功构建。需要可复现部署时，将 IMAGE_TAG 改成某次 main 合并提交的完整 SHA；CI 同时发布这个不可变标签。
 

@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, new_id
@@ -20,6 +20,7 @@ class AnnualBudget(Base):
     name: Mapped[str] = mapped_column(String(120))
     currency: Mapped[str] = mapped_column(String(3))
     description: Mapped[str] = mapped_column(String(4000), default="")
+    group_order: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(16), default="draft")
     version: Mapped[int] = mapped_column(default=1)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -61,6 +62,7 @@ class BudgetTag(Base):
     budget_id: Mapped[str] = mapped_column(ForeignKey("annual_budgets.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     color: Mapped[str] = mapped_column(String(7), default="#416d5c")
+    group_key: Mapped[str | None] = mapped_column(String(32))
     legacy_parent_id: Mapped[str | None] = mapped_column(String(36), unique=True)
 
 

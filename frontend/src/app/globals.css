@@ -287,6 +287,8 @@ html {scrollbar-gutter:stable;}
 .budget-tag-count {min-width:20px;text-align:center;font-size:11px;color:var(--muted);background:var(--surface-soft);border-radius:4px;padding:2px 4px}
 .budget-tag-card>svg {color:var(--muted)}
 .budget-project-body>.pager {margin-bottom:0}
+.budget-project-body>.expense-tag-manager {padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface-soft);box-shadow:none;margin:0 0 20px}
+@media(max-width:640px){.budget-project-body>.expense-tag-manager{padding:10px}.budget-project-body .expense-tag-expander-summary{grid-template-columns:minmax(0,1fr) auto}.budget-project-body .expense-tag-expander-summary>.expense-tag-add{grid-column:1/-1;grid-row:2;justify-self:start}.budget-project-body .expense-tag-expander-summary>svg{grid-column:2;grid-row:1}.budget-project-body .expense-tag-draggable{padding:4px;gap:2px}.budget-project-body .expense-tag-draggable>.expense-tag-edit{padding:6px 2px;gap:6px}.budget-project-body .expense-tag-draggable>.expense-tag-drag-handle{width:24px}}
 @media(max-width:640px){.budget-tag-manager {padding:12px}.budget-tag-manager-heading {align-items:flex-start;gap:10px}.budget-tag-manager-heading>button {flex-shrink:0}.budget-tag-cards {gap:7px}.budget-tag-card {padding:8px;gap:7px}.budget-project-summary h3 {font-size:16px}}
 
 .budget-project-summary-heading {display:flex;align-items:center;justify-content:space-between;gap:16px}
@@ -311,9 +313,55 @@ html {scrollbar-gutter:stable;}
 .expense-row-tags>.text-button {font-size:12px;padding:2px 4px}
 .expense-rule-shortcut {font-size:12px;margin-top:4px;padding:3px 0}
 .routing-project-list {display:grid;gap:0}
-.routing-project-list>article {display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 0;border-top:1px solid var(--line)}
+.routing-project-list>article {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:20px;padding:18px 0;border-top:1px solid var(--line)}
+.routing-project-list>article>div {min-width:0;overflow-wrap:anywhere}
+.routing-project-list>article>button {white-space:nowrap}
 .routing-project-list .budget-tag-list {margin-top:8px}
+.routing-project-list .budget-tag {min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.routing-project-list .budget-tag>i {flex-shrink:0}
 .expense-tag-manager .section-heading {margin-bottom:16px}
+.expense-tag-expander-summary {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;cursor:pointer;list-style:none}
+.expense-tag-expander-summary>h3 {min-width:0;overflow-wrap:anywhere}
+.expense-tag-expander-summary>.expense-tag-add {font-size:13px;white-space:nowrap}
+.expense-tag-expander-summary::-webkit-details-marker {display:none}
+.expense-tag-expander-summary>svg {grid-column:3;flex-shrink:0;color:var(--muted)}
+.expense-tag-manager[open]>.expense-tag-expander-summary>svg {transform:rotate(180deg)}
+.expense-tag-preview {grid-column:1/-1;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;height:28px;min-width:0;overflow:hidden}
+.expense-tag-preview>.budget-tag {max-width:min(180px,100%);flex-shrink:0;white-space:nowrap}
+.expense-tag-preview>.budget-tag>i {flex-shrink:0}
+.expense-tag-preview-name {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.expense-tag-manager[open]>.expense-tag-expander-summary>.expense-tag-preview {display:none}
+.expense-tag-expander-body {margin-top:16px}
+.expense-tag-groups {display:grid;gap:0;min-width:0}
+.expense-tag-group {min-width:0;padding:14px 0;border-top:1px solid var(--line)}
+.expense-tag-group:first-child {padding-top:0;border-top:0}
+.expense-tag-group .budget-tag-card {min-width:0;max-width:100%}
+.expense-tag-group .budget-tag-card>svg {flex-shrink:0}
+.expense-tag-group {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-height:54px;align-content:flex-start;border-radius:4px}
+.expense-tag-group[data-reorderable] {grid-template-columns:28px minmax(0,1fr)}
+.expense-tag-group-content {min-width:0}
+.expense-tag-group[data-group-dragging] {opacity:.35}
+.expense-tag-group-handle {touch-action:none;cursor:grab;width:28px;height:32px;align-self:start;margin-top:6px}
+.expense-tag-group-handle:active {cursor:grabbing}
+.expense-tag-group-overlay {display:flex;flex-wrap:wrap;gap:6px;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);box-shadow:var(--shadow)}
+.expense-tag-group-overlay .budget-tag {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.expense-tag-group[data-drop-active] {outline:2px dashed var(--primary);outline-offset:4px;background:var(--surface-soft)}
+.expense-tag-group-content>svg {align-self:center;margin:8px;color:var(--muted)}
+.expense-tag-draggable {padding:4px 6px;gap:4px}
+.expense-tag-draggable[data-dragging] {opacity:.35}
+.expense-tag-draggable>.expense-tag-edit {display:inline-flex;align-items:center;gap:8px;min-width:0;border:0;background:transparent;padding:6px;text-align:start}
+.expense-tag-edit>svg {flex-shrink:0}
+.expense-tag-edit:disabled {opacity:1}
+.expense-tag-drag-handle {touch-action:none;cursor:grab;flex-shrink:0;width:28px;height:32px}
+.expense-tag-drag-handle:active {cursor:grabbing}
+.expense-tag-drag-overlay {max-width:280px;box-shadow:var(--shadow);cursor:grabbing}
+.merchant-rule-actions {display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.merchant-rule-actions>button {font-size:13px;white-space:nowrap}
+.merchant-rule-keyword {display:block;width:min(320px,45vw);max-width:320px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rule-transfer-result {margin:10px 0;color:var(--green)}
+.rule-merge-preview {margin:16px 0;padding:12px 0;border-block:1px solid var(--line);overflow-wrap:anywhere}
+.rule-merge-preview p {margin:8px 0;color:var(--muted)}
+@media(max-width:700px){.merchant-rule-actions{justify-content:flex-start}}
 @media(max-width:640px){.distribution-queue-filters{width:100%}.distribution-queue-filters>select{flex:1;min-width:0}.routing-project-list>article{align-items:flex-start;gap:10px}.routing-project-list>article>button{flex-shrink:0}.distribution-stages>button{font-size:12px}}
 
 .distribution-page-actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}

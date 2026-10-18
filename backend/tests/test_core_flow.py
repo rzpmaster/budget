@@ -18,7 +18,9 @@ from app.main import create_app
 
 
 @pytest.fixture
-def context():
+def context(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "default_rules_enabled", False)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                            poolclass=StaticPool)
 
