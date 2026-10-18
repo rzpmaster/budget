@@ -1,0 +1,44 @@
+services:
+  api:
+    image: ${API_IMAGE:-ghcr.io/rzpmaster/buget-api}:${IMAGE_TAG:-latest}
+    environment:
+      DATABASE_URL: sqlite:////data/budget.db
+      SECURE_COOKIES: "true"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in .env.docker}
+      MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:?Set MAILBOX_ENCRYPTION_KEY in .env.docker}
+      UPDATER_URL: http://updater:8080/v1/update
+      UPDATER_TOKEN: ${UPDATER_TOKEN:?Set UPDATER_TOKEN in .env.docker}
+    volumes:
+      - budget-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  web:
+    image: ${WEB_IMAGE:-ghcr.io/rzpmaster/buget-web}:${IMAGE_TAG:-latest}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  updater:
+    image: containrrr/watchtower:1.7.1
+    command: --http-api-update --label-enable --cleanup
+    environment:
+      WATCHTOWER_HTTP_API_TOKEN: ${UPDATER_TOKEN:?Set UPDATER_TOKEN in .env.docker}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  budget-data:

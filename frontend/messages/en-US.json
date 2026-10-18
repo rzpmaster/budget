@@ -21,6 +21,18 @@
     "createANewLedger": "Create a new ledger",
     "chooseTheLanguageUsedThroughoutTheInterface": "Choose the interface language. Changes take effect immediately."
   },
+  "updates": {
+    "title": "Application updates",
+    "currentVersion": "Current version: {version}",
+    "checkAndUpdate": "Check and update",
+    "checking": "Checking…",
+    "checkHelp": "Check the image registry and update the containers to the latest main build.",
+    "updateStarted": "Update started. The page will refresh after the service is available again.",
+    "upToDate": "This is already the latest version.",
+    "checkFailed": "Unable to start the update. Please try again later.",
+    "adminOnly": "Only organization administrators can update the application.",
+    "sourceBuild": "This deployment was built from source. Rebuild and start it on the server."
+  },
   "common": {
     "loadingYourLedger": "Loading your ledger…",
     "close": "Close",

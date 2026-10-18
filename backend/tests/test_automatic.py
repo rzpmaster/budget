@@ -231,10 +231,12 @@ def test_successful_empty_pull_still_parses_cached_messages(context, monkeypatch
 
 def test_organization_timezone_recalculates_cron_and_requires_admin(context, monkeypatch):
     from datetime import datetime, UTC
+    from app.identity import access
     from app.identity import router as identity
     from app.identity.models import Organization
     now = datetime(2026, 10, 16, 0, tzinfo=UTC)
     monkeypatch.setattr(identity, "utc_now", lambda: now)
+    monkeypatch.setattr(access, "utc_now", lambda: now)
     application, db = context
     async def scenario():
         async with client(application) as owner, client(application) as member:
