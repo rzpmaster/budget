@@ -384,9 +384,11 @@ def test_mailbox_polling_is_read_only_filtered_encrypted_and_idempotent(context,
     db.commit()
     fetched = []
     class FakeImap:
-        def __init__(self, host, port, ssl_context, timeout):
-            assert host == "imap.qq.com" and port == 993
-            assert ssl_context.check_hostname and timeout == 15
+        def __init__(self, address, context, timeout):
+            assert address == "192.0.2.1" and context.check_hostname
+            self.sock = self
+        def settimeout(self, timeout):
+            assert timeout > 0
         def login(self, email, code):
             assert email == "123@qq.com" and code == "private-test-code"
         def select(self, folder, readonly):
@@ -408,7 +410,8 @@ def test_mailbox_polling_is_read_only_filtered_encrypted_and_idempotent(context,
             return "OK", [(b"BODY[]", f"From: {sender}\r\nSubject: Example statement\r\n\r\nPrivate statement".encode())]
         def logout(self):
             pass
-    monkeypatch.setattr(jobs.imaplib, "IMAP4_SSL", FakeImap)
+    monkeypatch.setattr(jobs.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("192.0.2.1", 993))])
+    monkeypatch.setattr(jobs, "_QQClient", FakeImap)
     factory = lambda: Session(db.bind)
     jobs.poll_one(org, factory)
     db.expire_all()

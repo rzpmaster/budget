@@ -1,23 +1,35 @@
 """Read-only IMAP polling. Imported messages await a bank parser; they are not expenses."""
 import asyncio
-from contextlib import suppress
-from datetime import date, datetime, timedelta, UTC
-from zoneinfo import ZoneInfo
-from croniter import croniter
-from email import policy
-from email.parser import BytesParser
-from email.utils import parseaddr
 import imaplib
 import json
 import logging
 import re
+import socket
 import ssl
+from contextlib import suppress
+from datetime import UTC, date, datetime, timedelta
+from email import policy
+from email.parser import BytesParser
+from email.utils import parseaddr
+from time import monotonic
+from zoneinfo import ZoneInfo
 
+from croniter import croniter
 from cryptography.fernet import InvalidToken
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, UniqueConstraint, or_, select, update
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import SessionLocal, Base, new_id, utc_now
+from app.core.database import Base, SessionLocal, new_id, utc_now
 from app.identity.models import Organization
 
 
@@ -69,18 +81,63 @@ class MailboxMessage(Base):
     status: Mapped[str] = mapped_column(String(30), default="pending_parse")
 
 
-def open_mailbox(email: str, code: str):
-    client = imaplib.IMAP4_SSL("imap.qq.com", 993, ssl_context=ssl.create_default_context(), timeout=15)
+QQ_HOST = "imap.qq.com"
+QQ_PORT = 993
+
+
+class _QQClient(imaplib.IMAP4_SSL):
+    """Connect to one DNS result while verifying the original IMAP hostname."""
+
+    def __init__(self, address, context, timeout):
+        self.address = address
+        super().__init__(QQ_HOST, QQ_PORT, ssl_context=context, timeout=timeout)
+
+    def _create_socket(self, timeout):
+        raw = socket.create_connection((self.address, self.port), timeout=timeout)
+        try:
+            return self.ssl_context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+
+
+def _open_address(address, context, timeout, email, code):
+    client = _QQClient(address, context, timeout)
     try:
         client.login(email, code)
         status, _ = client.select("INBOX", readonly=True)
         if status != "OK":
             raise imaplib.IMAP4.error("Cannot open inbox")
+        client.sock.settimeout(30)  # Statement downloads can be slower than handshakes.
         return client
     except BaseException:
         with suppress(Exception):
-            client.logout()
+            client.shutdown()
         raise
+
+
+def open_mailbox(email: str, code: str):
+    results = socket.getaddrinfo(QQ_HOST, QQ_PORT, type=socket.SOCK_STREAM,
+                                 flags=socket.AI_ADDRCONFIG)
+    addresses = list(dict.fromkeys(result[4][0] for result in results))
+    if not addresses:
+        raise OSError("No IMAP addresses")
+    context = ssl.create_default_context()
+    deadline = monotonic() + 24
+    # imaplib normally stops at the first TCP connection, even if TLS then stalls.
+    for attempt in range(3):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("IMAP connection timed out")
+        try:
+            return _open_address(addresses[attempt % len(addresses)], context,
+                                 min(8, remaining), email, code)
+        except ssl.SSLCertVerificationError:
+            raise
+        except (OSError, imaplib.IMAP4.abort) as error:
+            if attempt == 2:
+                raise
+            logging.getLogger(__name__).warning("Retrying IMAP connection (%s)", type(error).__name__)
 
 
 def failure_code(error: Exception) -> str:
@@ -88,6 +145,8 @@ def failure_code(error: Exception) -> str:
         return "decryption_failed"
     if isinstance(error, TimeoutError):
         return "timeout"
+    if isinstance(error, imaplib.IMAP4.abort):
+        return "connection_failed"
     if isinstance(error, imaplib.IMAP4.error):
         return "authentication_failed"
     return "connection_failed"
@@ -146,6 +205,28 @@ def read_messages(client, senders, since, known_rows):
     return validity, messages
 
 
+def fetch_messages(connect, email, code, senders, since, known_rows):
+    # Only repeat read-only work. The caller commits one complete batch.
+    for attempt in range(2):
+        client = connect(email, code)
+        try:
+            batch = read_messages(client, senders, since, known_rows)
+        except (TimeoutError, ConnectionError, ssl.SSLEOFError, imaplib.IMAP4.abort):
+            with suppress(Exception):
+                client.shutdown()
+            if attempt:
+                raise
+            logging.getLogger(__name__).warning("Reconnecting after interrupted IMAP read")
+        except BaseException:
+            with suppress(Exception):
+                client.shutdown()
+            raise
+        else:
+            with suppress(Exception):
+                client.logout()
+            return batch
+
+
 def poll_one(organization_id: str, factory=SessionLocal) -> None:
     from app.consumption.mailbox import MailboxConnection, cipher
 
@@ -172,12 +253,10 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
         known_rows = db.execute(select(MailboxMessage.uid_validity, MailboxMessage.uid).where(
             MailboxMessage.organization_id == organization_id, MailboxMessage.mailbox_email == email,
         )).all()
-    client = None
     result, imported = "success", 0
     try:
         code = cipher().decrypt(encrypted.encode()).decode()
-        client = open_mailbox(email, code)
-        validity, messages = read_messages(client, senders, since, known_rows)
+        validity, messages = fetch_messages(open_mailbox, email, code, senders, since, known_rows)
         with factory() as db:
             # Serialize the short write with configuration changes, never with network I/O.
             locked = db.execute(update(MailboxConnection).where(
@@ -194,13 +273,10 @@ def poll_one(organization_id: str, factory=SessionLocal) -> None:
             db.commit()
         from app.consumption.mail_parsing import parse_pending
         parse_pending(organization_id, factory)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - isolate polling failures without exposing mailbox data
         result = failure_code(error) if isinstance(error, (OSError, imaplib.IMAP4.error, InvalidToken, ValueError)) else "sync_failed"
         imported = 0
     finally:
-        if client:
-            with suppress(Exception):
-                client.logout()
         with factory() as db:
             row = db.get(MailboxPolling, organization_id)
             if row and row.lease_token == token:
@@ -233,6 +309,6 @@ async def scheduler() -> None:
             await asyncio.to_thread(run_due)
             from app.consumption.mail_parsing import parse_pending
             await asyncio.to_thread(parse_pending)
-        except Exception:
+        except Exception:  # noqa: BLE001 - keep the scheduler running after a failed cycle
             logging.getLogger(__name__).warning("Mailbox polling cycle failed; retrying in 30 seconds.")
         await asyncio.sleep(30)

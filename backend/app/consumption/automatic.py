@@ -1,16 +1,26 @@
 """Independent mailbox transport and bank parsing configuration per automatic item."""
+import calendar
 import imaplib
 import json
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta, date
-from zoneinfo import ZoneInfo
-import calendar
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import Field
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func, or_, select, update
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.consumption.mailbox import MailboxConnection, MailboxInput, cipher
@@ -20,9 +30,9 @@ from app.consumption.mailbox_jobs import (
     MailboxPolling,
     MailboxSchedule,
     failure_code,
+    fetch_messages,
     next_run,
     open_mailbox,
-    read_messages,
     sender_rules,
 )
 from app.core.audit import record
@@ -184,7 +194,7 @@ def update_item(item_id: str, payload: AutomaticInput, actor: Membership = ADMIN
 
 @router.delete("/{item_id}", status_code=204)
 def delete_item(item_id: str, version: int, actor: Membership = ADMIN, db: Session = DATABASE):
-    item = find(db, actor, item_id)
+    find(db, actor, item_id)
     changed = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id,
         AutomaticItem.version == version, AutomaticItem.deleted_at.is_(None)).values(
         deleted_at=utc_now(), enabled=False, requested=False, next_run_at=None,
@@ -278,10 +288,12 @@ def poll_item(item_id, factory=SessionLocal):
         senders = [value["address"] for value in sender_rules(item.senders_json)]
         known = db.execute(select(MailboxMessage.uid_validity, MailboxMessage.uid).where(
             MailboxMessage.organization_id == org, MailboxMessage.mailbox_email == email)).all()
-    client, result, imported = None, "success", 0
+    result, imported = "success", 0
     try:
-        client = MAIL_PROVIDERS[provider]["open"](email, cipher().decrypt(encrypted.encode()).decode())
-        validity, messages = read_messages(client, senders, since, known)
+        validity, messages = fetch_messages(
+            MAIL_PROVIDERS[provider]["open"], email, cipher().decrypt(encrypted.encode()).decode(),
+            senders, since, known,
+        )
         with factory() as db:
             protected = db.execute(update(AutomaticItem).where(AutomaticItem.id == item_id,
                 AutomaticItem.version == version, AutomaticItem.lease_token == token).values(version=version))
@@ -308,9 +320,6 @@ def poll_item(item_id, factory=SessionLocal):
         result = failure_code(error) if isinstance(error, (OSError, imaplib.IMAP4.error, InvalidToken, ValueError)) else "sync_failed"
         imported = 0
     finally:
-        if client:
-            with suppress(Exception):
-                client.logout()
         with factory() as db:
             item = db.get(AutomaticItem, item_id)
             if item and item.lease_token == token:
