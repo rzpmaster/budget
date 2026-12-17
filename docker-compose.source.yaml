@@ -4,11 +4,13 @@ services:
       context: ./backend
     environment:
       DATABASE_URL: sqlite:////data/budget.db
+      DEFAULT_RULES_PATH: /config/default_rules.json
       SECURE_COOKIES: "true"
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in .env.docker}
       MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:?Set MAILBOX_ENCRYPTION_KEY in .env.docker}
     volumes:
       - budget-data:/data
+      - budget-config:/config:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 10s
@@ -33,3 +35,4 @@ services:
 
 volumes:
   budget-data:
+  budget-config:

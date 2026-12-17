@@ -151,6 +151,8 @@ def edit_consumption(item_id: str, payload: ConsumptionUpdate,
     item = find(db, actor, item_id)
     authorize(actor, item)
     values = payload.model_dump(exclude={"version", "currency", "tag_ids"})
+    if "occurred_time" not in payload.model_fields_set:
+        values.pop("occurred_time", None)
     values["currency"] = payload.currency or item.currency
     values["accounting_on"] = payload.occurred_on
     if payload.tag_ids is not None:

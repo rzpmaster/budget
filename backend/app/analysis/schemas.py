@@ -32,6 +32,11 @@ class MonthlyPoint(BaseModel):
     totals: Totals
 
 
+class ExpenseTagSpending(ExpenseLabel):
+    amount: Decimal
+    count: int
+
+
 class ItemExecution(BaseModel):
     id: str
     parent_id: str | None
@@ -39,6 +44,8 @@ class ItemExecution(BaseModel):
     active: bool
     color: str
     tags: list[TagRead] = []
+    expense_tags: list[ExpenseTagSpending] = []
+    monthly_expense_tags: list[ExpenseTagSpending] = []
     planned: Decimal | None
     actual: Decimal | None
     remaining: Decimal | None

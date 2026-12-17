@@ -42,7 +42,7 @@ def statement_mail(rows=None, month=True, charset="utf-8"):
 
 def test_cmb_parser_separate_tables_dates_types_and_encoding():
     parsed = parse_message(statement_mail(charset="gb18030"))
-    assert parsed.parser == "cmb_html_statement" and parsed.version == "1.1.0"
+    assert parsed.parser == "cmb_html_statement" and parsed.version == "1.2.0"
     assert parsed.reason == "review_required" and len(parsed.transactions) == 4
     expense, refund, repayment, installment = parsed.transactions
     assert expense["occurred_on"] == "2026-12-30" and expense["posted_on"] == "2027-01-01"
@@ -93,7 +93,7 @@ def test_parse_and_review_api_is_idempotent_private_and_explicit(context, monkey
             assert (await owner.post(path + "/parse")).json()["queued"] == 1
             db.expire_all()
             statements = (await owner.get(path + "/statements")).json()
-            assert len(statements) == 1 and statements[0]["parser_version"] == "1.1.0"
+            assert len(statements) == 1 and statements[0]["parser_version"] == "1.2.0"
             assert statements[0]["total"] == 4 and statements[0]["pending"] == 3
             assert statements[0]["non_consumption"] == 1 and statements[0]["card_tails"] == ["1234"]
             assert statements[0]["start_date"] == "2026-12-30"
@@ -311,6 +311,7 @@ def test_legacy_alert_and_html_attachment():
     result = parse_message(message.as_bytes(), "cmb")
     assert len(result.transactions) == 1
     assert result.transactions[0]["occurred_on"] == "2017-10-10"
+    assert result.transactions[0]["occurred_time"] == "18:00:00"
     assert result.transactions[0]["currency"] == "CNY"
     assert result.transactions[0]["issues"] == []
 

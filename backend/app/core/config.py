@@ -5,6 +5,7 @@ from pydantic import SecretStr
 class Settings(BaseSettings):
     database_url: str = "sqlite:///./budget.db"
     default_rules_enabled: bool = True
+    default_rules_path: str | None = None
     secure_cookies: bool = False
     mailbox_encryption_key: SecretStr | None = None
     updater_url: str | None = None

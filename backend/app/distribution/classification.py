@@ -72,6 +72,65 @@ class BudgetExpenseTag(Base):
     tag_id: Mapped[str] = mapped_column(ForeignKey("expense_tags.id"), primary_key=True)
 
 
+class SharedBudgetRoute(Base):
+    __tablename__ = "shared_budget_routes"
+    __table_args__ = (UniqueConstraint("organization_id", "item_name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    item_name: Mapped[str] = mapped_column(String(120))
+    tag_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    version: Mapped[int] = mapped_column(default=1)
+
+
+def shared_routes(db, organization_id):
+    """Saved shared configuration wins, including intentionally empty routes."""
+    routes = {}
+    legacy = db.execute(select(BudgetItem.name, BudgetExpenseTag.tag_id).join(
+        BudgetExpenseTag, BudgetExpenseTag.item_id == BudgetItem.id).join(AnnualBudget).where(
+        AnnualBudget.organization_id == organization_id, BudgetItem.deleted_at.is_(None)))
+    for name, tag_id in legacy:
+        routes.setdefault(name, set()).add(tag_id)
+    saved = list(db.scalars(select(SharedBudgetRoute).where(SharedBudgetRoute.organization_id == organization_id)))
+    for route in saved:
+        routes[route.item_name] = set(json.loads(route.tag_ids_json))
+    return routes, {route.item_name: route for route in saved}
+
+
+def migrate_shared_routes(db):
+    for organization_id in db.scalars(select(AnnualBudget.organization_id).distinct()):
+        routes, saved = shared_routes(db, organization_id)
+        for name, ids in routes.items():
+            if name not in saved:
+                db.add(SharedBudgetRoute(organization_id=organization_id, item_name=name,
+                                        tag_ids_json=json.dumps(sorted(ids))))
+    db.flush()
+
+
+def save_shared_route(db, actor, name, tag_ids, version):
+    checked_tags(db, actor.organization_id, tag_ids)
+    if len(set(tag_ids)) != len(tag_ids):
+        raise HTTPException(422, "消费标签不能重复")
+    route = db.scalar(select(SharedBudgetRoute).where(
+        SharedBudgetRoute.organization_id == actor.organization_id, SharedBudgetRoute.item_name == name))
+    if route is None:
+        if version != 0:
+            raise HTTPException(409, "关联配置已修改，请刷新后重试")
+        route = SharedBudgetRoute(organization_id=actor.organization_id, item_name=name,
+                                 tag_ids_json=json.dumps(sorted(tag_ids)))
+        db.add(route)
+        db.flush()
+    else:
+        changed = db.execute(update(SharedBudgetRoute).where(SharedBudgetRoute.id == route.id,
+            SharedBudgetRoute.version == version).values(tag_ids_json=json.dumps(sorted(tag_ids)),
+            version=SharedBudgetRoute.version + 1))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "关联配置已修改，请刷新后重试")
+        db.refresh(route)
+    record(db, actor.organization_id, actor.user_id, route.id, "expense.routing.shared.update",
+           after=json.dumps({"item_name": name, "tag_ids": tag_ids}, ensure_ascii=False))
+    return route
+
+
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -170,6 +229,12 @@ class LabelsBatch(Input):
     items: list[LabelsInput] = Field(min_length=1, max_length=200)
 
 
+class SharedRoutingInput(Input):
+    item_name: str = Field(min_length=1, max_length=120)
+    version: int = Field(ge=0)
+    tag_ids: list[str] = Field(max_length=50)
+
+
 class RoutingInput(Input):
     budget_version: int = Field(ge=1)
     tag_ids: list[str] = Field(max_length=50)
@@ -220,9 +285,8 @@ class Classifier:
             AnnualBudget.organization_id == org_id, AnnualBudget.status == "locked",
         ))}
         self.targets = list(db.scalars(select(BudgetItem).where(BudgetItem.budget_id.in_(self.budgets), BudgetItem.active.is_(True), BudgetItem.deleted_at.is_(None))))
-        self.routes = {}
-        for route in db.scalars(select(BudgetExpenseTag).where(BudgetExpenseTag.item_id.in_([item.id for item in self.targets]))):
-            self.routes.setdefault(route.item_id, set()).add(route.tag_id)
+        by_name, _ = shared_routes(db, org_id)
+        self.routes = {target.id: by_name.get(target.name, set()) for target in self.targets}
 
     def enrich(self, rows):
         ids = [row.consumption.id for row in rows]
@@ -262,16 +326,24 @@ router = APIRouter()
 
 
 @router.get("/classification")
-def configuration(year: int = Query(ge=2000, le=2200), actor: Membership = Depends(current_member), db: Session = Depends(get_db)):
+def configuration(year: int | None = Query(default=None, ge=2000, le=2200), actor: Membership = Depends(current_member), db: Session = Depends(get_db)):
     tags = tags_for(db, actor.organization_id)
     rules = list(db.scalars(select(MerchantTagRule).where(MerchantTagRule.organization_id == actor.organization_id, MerchantTagRule.deleted_at.is_(None)).order_by(MerchantTagRule.keyword)))
-    items = list(db.scalars(select(BudgetItem).join(AnnualBudget).where(AnnualBudget.organization_id == actor.organization_id, AnnualBudget.year == year, BudgetItem.deleted_at.is_(None))))
-    routes = {}
-    for link in db.scalars(select(BudgetExpenseTag).where(BudgetExpenseTag.item_id.in_([item.id for item in items]))):
-        routes.setdefault(link.item_id, []).append(link.tag_id)
+    all_items = list(db.execute(select(BudgetItem, AnnualBudget.year).join(AnnualBudget).where(
+        AnnualBudget.organization_id == actor.organization_id, BudgetItem.deleted_at.is_(None))).all())
+    by_name, saved = shared_routes(db, actor.organization_id)
+    valid_ids = {tag.id for tag in tags}
+    names = {item.name for item, _ in all_items} | set(saved)
+    routing_targets = [{"name": name, "version": saved[name].version if name in saved else 0,
+                        "tag_ids": sorted(by_name.get(name, set()) & valid_ids),
+                        "years": sorted({item_year for item, item_year in all_items if item.name == name})}
+                       for name in sorted(names)]
+    routes = {item.id: sorted(by_name.get(item.name, set()) & valid_ids)
+              for item, item_year in all_items if year is None or item_year == year}
     layout = db.get(ExpenseTagLayout, actor.organization_id)
     group_order = tag_group_order(db, actor.organization_id, tags)
     return {"tags": [tag_read(tag) for tag in tags], "rules": [{"id": rule.id, "keyword": rule.keyword, "match": rule.match, "tag_id": rule.tag_id, "enabled": rule.enabled, "version": rule.version} for rule in rules], "routes": routes,
+            "routing_targets": routing_targets,
             "group_order": group_order,
             "group_order_version": layout.version if layout else 0}
 
@@ -652,6 +724,21 @@ def delete_rule(rule_id: str, payload: Version, actor: Membership = Depends(admi
     return {"ok": True}
 
 
+@router.put("/routing")
+def configure_shared_route(payload: SharedRoutingInput, actor: Membership = Depends(administrator),
+                           db: Session = Depends(get_db)):
+    try:
+        route = save_shared_route(db, actor, payload.item_name, payload.tag_ids, payload.version)
+        db.commit()
+        return {"ok": True, "version": route.version}
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "关联配置已修改，请刷新后重试")
+    except Exception:
+        db.rollback()
+        raise
+
+
 @router.put("/routing/{item_id}")
 def configure_route(item_id: str, payload: RoutingInput, actor: Membership = Depends(administrator), db: Session = Depends(get_db)):
     try:
@@ -662,11 +749,16 @@ def configure_route(item_id: str, payload: RoutingInput, actor: Membership = Dep
         changed = db.execute(update(AnnualBudget).where(AnnualBudget.id == item.budget_id, AnnualBudget.organization_id == actor.organization_id, AnnualBudget.version == payload.budget_version).values(version=AnnualBudget.version + 1))
         if changed.rowcount != 1:
             raise HTTPException(409, "预算已修改，请刷新后重试")
+        route = db.scalar(select(SharedBudgetRoute).where(SharedBudgetRoute.organization_id == actor.organization_id, SharedBudgetRoute.item_name == item.name))
+        save_shared_route(db, actor, item.name, payload.tag_ids, route.version if route else 0)
         db.execute(delete(BudgetExpenseTag).where(BudgetExpenseTag.item_id == item.id))
         db.add_all([BudgetExpenseTag(item_id=item.id, tag_id=tag_id) for tag_id in payload.tag_ids])
         record(db, actor.organization_id, actor.user_id, item.id, "expense.routing.update", after=payload.model_dump_json())
         db.commit()
         return {"ok": True}
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "关联配置已修改，请刷新后重试")
     except Exception:
         db.rollback()
         raise

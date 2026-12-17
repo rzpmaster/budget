@@ -1,5 +1,6 @@
 import json
 from importlib.resources import files
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +12,10 @@ from app.identity.models import Membership, Organization
 
 
 def load_default_rules() -> RuleBundle:
+    if settings.default_rules_path:
+        return RuleBundle.model_validate_json(
+            Path(settings.default_rules_path).read_text(encoding="utf-8")
+        )
     return RuleBundle.model_validate_json(
         files("app.distribution").joinpath("default_rules.json").read_text(encoding="utf-8")
     )

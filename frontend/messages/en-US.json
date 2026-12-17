@@ -140,7 +140,8 @@
     "originalAmount": "Original amount: {amount}",
     "automaticBookkeeping": "Automatic bookkeeping",
     "ignoreTransaction": "Ignore transaction",
-    "includeTransaction": "Include in spending"
+    "includeTransaction": "Include in spending",
+    "transactionTimeOptional": "Transaction time (optional)"
   },
   "mailbox": {
     "reloadMailboxSettings": "Reload mailbox settings",
@@ -227,7 +228,7 @@
     "queueCount": "{count, plural, one {# confirmed transaction} other {# confirmed transactions}} · {year}",
     "selectedCount": "{count, plural, one {# transaction selected} other {# transactions selected}}",
     "expenseTags": "Expense tags",
-    "expenseTagHelp": "Purpose labels such as dining, transport and lodging, managed separately from budget category tags.",
+    "expenseTagHelp": "Spending tags are shared across all years in this ledger and are separate from budget tags.",
     "addExpenseTag": "Add expense tag",
     "resetTagColors": "Reset colors",
     "resetTagColorsResult": "Reset colors for {count} tags.",
@@ -275,11 +276,11 @@
     "merchantExamples": "For example: a food delivery merchant → Dining; a ride-hailing merchant → Transport.",
     "merchantExample": "For example: a merchant name",
     "budgetTagRouting": "Route tags to budget items",
-    "routingHelp": "Tags and budget items have a many-to-many relationship. Choose a destination when multiple items match.",
+    "routingHelp": "Routing is shared across all years in this ledger by exact project name. Tags can match multiple projects; you choose when several match.",
     "noRoutingTags": "No expense tags linked",
     "configureRouting": "Configure linked tags",
-    "noBudgetProjects": "No budget projects for this year",
-    "routingDoesNotMove": "Routing changes neither budget amounts nor existing assignments. Candidates appear once the budget is confirmed.",
+    "noBudgetProjects": "No projects to link in this ledger",
+    "routingDoesNotMove": "Changes apply to same-name projects in every year, including future projects. Existing assignments stay unchanged. Candidates must be active, confirmed and match the transaction year and currency.",
     "tagName": "Tag name",
     "tagColor": "Tag color",
     "labelSelected": "Set expense tags",
@@ -305,11 +306,14 @@
     "otherTargets": "Other budget items",
     "selectEditablePage": "Select editable transactions on this page",
     "clearPageSelection": "Clear page selection",
-    "confirmUniquePage": "Confirm {count} unique matches on this page"
+    "confirmUniquePage": "Confirm {count} unique matches on this page",
+    "viewDetails": "View transaction details",
+    "routingYears": "Existing years: {years}",
+    "routingFutureYears": "Waiting for a same-name project in an annual budget"
   },
   "analysis": {
     "annualSpendingShare": "Annual spending vs. budget",
-    "annualSpendingShareHelp": "Annual net spending divided by the annual budget, including allocated, outside-budget and unclassified spending, after refunds.",
+    "annualSpendingShareHelp": "In-budget share = in-budget net spending / annual budget. Total share includes in-budget, outside-budget and unclassified net spending, after refunds.",
     "annualBudgetTotal": "Annual budget",
     "budgetExceededBy": "Over budget",
     "budgetRemaining": "Remaining budget",
@@ -386,7 +390,23 @@
     "tagBudget": "Tag budget",
     "groupProjectCount": "{count} projects",
     "untagged": "Untagged",
-    "tagViewHelp": "Each tag includes all linked projects. Projects with multiple tags appear in each; tag totals should not be added together."
+    "tagViewHelp": "Each tag includes all linked projects. Projects with multiple tags appear in each; tag totals should not be added together.",
+    "inBudgetSpendingShare": "In-budget spending share",
+    "totalSpendingShare": "Total spending share",
+    "spendingShareAccessible": "{label}: {percentage}",
+    "noTagSpending": "No spending tags to summarize",
+    "allExpenseTags": "View all {count} spending tags",
+    "expenseTagRankingHelp": "Sorted by net spending, highest first. Transactions with multiple tags appear under each tag; tag totals are not additive.",
+    "tagTransactionCount": "{count} transactions",
+    "detailSort": "Sort transactions",
+    "sortByExpenseTag": "By spending tag",
+    "sortByDate": "By date",
+    "expenseTagChart": "Net spending by tag bar chart",
+    "tagRanking": "Tag ranking",
+    "expenseTagRankingTitle": "{name} · Spending tags",
+    "tagSpendingAccessible": "{name}, net spending {amount}",
+    "allTagRanking": "All",
+    "annualSpendingShareNote": "Total includes outside-budget and unclassified spending, after refunds."
   },
   "budget": {
     "noBudgetTags": "No budget tags yet.",
@@ -501,8 +521,8 @@
     "flatProjectsWithTags": "A flat list of budget projects with colored tags.",
     "confirmMonthlyPlan": "Confirm plan",
     "monthlyPlanDraftHelp": "Return to project editing after confirmation. Changes take effect when you save the project.",
-    "tagManagerHelp": "Organize budgets with color. Click a tag to edit it.",
-    "tagManagerReadOnly": "Tags show how projects are categorized.",
+    "tagManagerHelp": "Budget tag names, colors and groups are shared across every year in this ledger.",
+    "tagManagerReadOnly": "Budget tags are shared across all years in this ledger.",
     "editNamedTag": "Edit tag: {name}",
     "sortColumn": "Sort {field} {direction}",
     "sortAscending": "ascending",
@@ -866,5 +886,16 @@
     "cancel": "Cancel",
     "switch": "Switch ledger",
     "editNamed": "Edit ledger: {name}"
+  },
+  "consumptionDetail": {
+    "title": "Transaction details",
+    "timeUnavailable": "Exact time not provided",
+    "accountingDate": "Accounting date",
+    "merchant": "Merchant",
+    "description": "Description",
+    "netAmount": "Net amount",
+    "refundedAmount": "Refunded amount",
+    "source": "Source",
+    "allocation": "Budget allocation"
   }
 }

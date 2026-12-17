@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from typing import Literal
 
@@ -9,6 +9,7 @@ class ConsumptionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount: Decimal = Field(gt=0, max_digits=19, decimal_places=4)
     occurred_on: date | None = None
+    occurred_time: time | None = None
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     kind: Literal["expense", "refund"] = "expense"
     merchant: str = Field(default="", max_length=160)
@@ -37,6 +38,7 @@ class ConsumptionRead(BaseModel):
     id: str
     created_by: str
     occurred_on: date
+    occurred_time: time | None = None
     accounting_on: date
     amount: Decimal
     currency: str

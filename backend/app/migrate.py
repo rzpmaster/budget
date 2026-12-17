@@ -10,7 +10,7 @@ from app.budget.flatten import FlatBudgetMigration, flatten_budgets  # noqa: F40
 from app.budget.service import migrate_shared_budget_tags
 from app.distribution.models import Distribution  # noqa: F401
 from app.distribution.classification import ExpenseTag, MerchantTagRule, ExpenseTagOverride, ExpenseTagLink, BudgetExpenseTag  # noqa: F401
-from app.distribution.classification import RULE_KEYWORD_MAX_LENGTH
+from app.distribution.classification import RULE_KEYWORD_MAX_LENGTH, SharedBudgetRoute, migrate_shared_routes
 from app.distribution.default_rules import seed_existing_organizations
 from app.core.audit import AuditEvent  # noqa: F401
 from app.core.database import Base, engine, SessionLocal
@@ -65,8 +65,53 @@ def migrate_budget_tag_groups(database_engine):
             connection.execute(text("ALTER TABLE annual_budgets ADD COLUMN group_order TEXT NOT NULL DEFAULT '[]'"))
 
 
+def backfill_consumption_time(db):
+    """Recover source times only when the parsed row still matches the saved fact."""
+    import json
+    from datetime import time
+    from cryptography.fernet import InvalidToken
+    from app.consumption.mailbox import cipher
+    from app.consumption.parsers import parse_message
+    from app.consumption.mail_parsing import fingerprint
+
+    rows = db.execute(select(StatementTransaction, MailStatement, MailboxMessage, Consumption)
+        .join(MailStatement, StatementTransaction.statement_id == MailStatement.id)
+        .join(MailboxMessage, MailStatement.message_id == MailboxMessage.id)
+        .join(Consumption, StatementTransaction.consumption_id == Consumption.id)
+        .where(Consumption.occurred_time.is_(None), Consumption.source == "mail"))
+    parsed = {}
+    for transaction, statement, message, consumption in rows:
+        if statement.id not in parsed:
+            try:
+                parsed[statement.id] = parse_message(cipher().decrypt(message.encrypted_source.encode())).transactions
+            except InvalidToken:
+                parsed[statement.id] = []
+        candidates = parsed[statement.id]
+        if transaction.position >= len(candidates):
+            continue
+        candidate = candidates[transaction.position]
+        if (not candidate.get("occurred_time") or fingerprint(candidate) != transaction.fingerprint
+            or candidate.get("occurred_on") != consumption.occurred_on.isoformat()):
+            continue
+        consumption.occurred_time = time.fromisoformat(candidate["occurred_time"])
+        saved = json.loads(transaction.candidate_json)
+        saved["occurred_time"] = candidate["occurred_time"]
+        transaction.candidate_json = json.dumps(saved, ensure_ascii=False)
+    db.flush()
+
+
+def migrate_consumption_time(database_engine):
+    columns = {column["name"] for column in inspect(database_engine).get_columns("consumptions")}
+    if "occurred_time" not in columns:
+        with database_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE consumptions ADD COLUMN occurred_time TIME NULL"))
+        return True
+    return False
+
+
 if __name__ == "__main__":
     Base.metadata.create_all(engine)
+    added_consumption_time = migrate_consumption_time(engine)
     migrate_rule_keyword_length(engine)
     migrate_expense_tag_groups(engine)
     migrate_expense_tag_layout_order(engine)
@@ -86,5 +131,6 @@ if __name__ == "__main__":
         migrate_legacy(db)
         flatten_budgets(db)
         migrate_shared_budget_tags(db)
+        migrate_shared_routes(db)
         seed_existing_organizations(db)
         db.commit()

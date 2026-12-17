@@ -4,7 +4,7 @@ import io
 from html import escape
 from pypdf import PdfReader
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, time
 from decimal import Decimal, InvalidOperation
 from email import policy
 from email.parser import BytesParser
@@ -40,6 +40,15 @@ def bank_date(value: str, period_end: date | None) -> str | None:
     return None
 
 
+def bank_time(value: str) -> str | None:
+    if not re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", value.strip()):
+        return None
+    try:
+        return time.fromisoformat(value.strip()).isoformat()
+    except ValueError:
+        return None
+
+
 def bank_amount(value: str) -> tuple[str | None, str | None]:
     value = value.replace("\xa0", "").replace(" ", "").replace(",", "").replace("，", "")
     value = re.sub(r"^(?:RMB|CNY|USD|HKD|JPY|EUR|人民币|美元|港币|日元|欧元|[¥￥$])", "", value, flags=re.IGNORECASE)
@@ -58,7 +67,7 @@ def bank_amount(value: str) -> tuple[str | None, str | None]:
 
 class CmbParser:
     name = "cmb_html_statement"
-    version = "1.1.0"
+    version = "1.2.0"
 
     def matches(self, subject: str, html: str) -> bool:
         return "招商银行" in subject or "招商银行" in BeautifulSoup(html, "html.parser").get_text()
@@ -129,6 +138,7 @@ class CmbParser:
             if kind == "refund":
                 issues.append("original_consumption_required")
             result.transactions.append({"occurred_on": occurred, "posted_on": posted,
+                "occurred_time": bank_time(row.get("时间", row.get("交易时间", ""))),
                 "amount": amount, "currency": currency, "kind": kind or "unknown",
                 "merchant": description, "card_tail": tail, "issues": issues})
         if result.transactions:

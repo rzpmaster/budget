@@ -1,5 +1,5 @@
 "use client";
-import {useId, useRef, useState} from "react";
+import {useEffect, useId, useRef, useState} from "react";
 import {useTranslations} from "next-intl";
 import {CalendarDays} from "lucide-react";
 import {PickerNavigation} from "./picker-navigation";
@@ -11,8 +11,15 @@ export function MonthPicker({name, label, value, defaultYear, onChange}: {name: 
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(value ? Number(value.slice(0, 4)) : defaultYear);
   const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {if (!root.current?.contains(event.target as Node)) setOpen(false);};
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
   const id = useId();
-  return <div className="month-picker" onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);}} onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation(); setOpen(false); trigger.current?.focus({preventScroll:true});}}}>
+  return <div ref={root} className="month-picker" onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);}} onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation(); setOpen(false); trigger.current?.focus({preventScroll:true});}}}>
     <input type="hidden" name={name} value={value}/>
     <button ref={trigger} type="button" className="month-picker-trigger" aria-label={label} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={() => {if (!open) setYear(value ? Number(value.slice(0, 4)) : defaultYear); setOpen(!open);}}><span>{value ? text("selected", {year: Number(value.slice(0,4)), month: monthName(Number(value.slice(5)), "long")}) : text("placeholder")}</span><CalendarDays size={17}/></button>
     {open && <div className="month-picker-panel" role="dialog" aria-label={text("title")} id={id}>

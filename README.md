@@ -31,7 +31,7 @@ flowchart LR
 - 源码构建：服务器从当前工作区构建镜像，适合开发、内网部署或需要自行修改代码的场景。
 - 镜像部署：服务器直接拉取 GitHub Actions 在 main 分支发布到 GitHub Container Registry 的镜像，适合生产部署；应用内可以检查并更新容器。
 
-两种方式都使用同一份 .env.docker 环境文件，并把 SQLite 数据保存在 budget-data Docker 命名卷中。
+两种方式都使用同一份 `.env.docker` 环境文件，分别用 `budget-data` 和 `budget-config` Docker 命名卷保存数据库和消费归属默认规则。
 
 ### 方式一：源码构建
 
@@ -60,14 +60,14 @@ docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urls
 ### 2. 构建并启动
 
 ```sh
-docker compose --env-file .env.docker up -d --build
+docker compose --env-file .env.docker -f docker-compose.source.yaml up -d --build
 ```
 
 首次启动时，API 会自动创建或升级数据库表。通过以下命令确认服务状态：
 
 ```sh
-docker compose --env-file .env.docker ps
-docker compose --env-file .env.docker logs -f
+docker compose --env-file .env.docker -f docker-compose.source.yaml ps
+docker compose --env-file .env.docker -f docker-compose.source.yaml logs -f
 ```
 
 应用默认监听 `http://服务器地址:3000`。生产环境请使用 Nginx、Caddy 或云负载均衡器为该端口配置 HTTPS 反向代理；登录 Cookie 已启用 `Secure` 属性，必须通过 HTTPS 使用。
@@ -81,6 +81,29 @@ docker compose --env-file .env.docker -f docker-compose.source.yaml up -d --buil
 ```
 
 业务数据位于 `budget-data` 命名卷。备份时同时保存该卷和 `.env.docker` 中的 `MAILBOX_ENCRYPTION_KEY`；恢复数据时必须使用原密钥。
+
+### 持久化目录与消费归属配置
+
+| Docker 命名卷 | 容器路径 | 内容 |
+| --- | --- | --- |
+| `budget-data` | `/data` | `budget.db` 和 SQLite 的 WAL/SHM 文件 |
+| `budget-config` | `/config` | `default_rules.json` 消费归属默认规则 |
+
+实际卷名默认带 Compose 项目前缀。首次创建配置卷时，Docker 自动从镜像复制内置规则；后续重建或升级镜像不会覆盖卷中的文件。API 以只读方式挂载配置卷。
+
+如需直接在宿主机编辑配置，可将 API 的 `budget-config:/config:ro` 挂载替换为以下文件挂载。先把仓库中的 `backend/app/distribution/default_rules.json` 复制到宿主机目标路径，确保它是有效文件：
+
+```yaml
+volumes:
+  - budget-data:/data
+  - ./config/default_rules.json:/config/default_rules.json:ro
+```
+
+配置路径由 `DEFAULT_RULES_PATH` 指定。未设置时，本地开发继续读取内置规则。指定文件不存在或格式无效时会报错，请在启动前检查文件。
+
+默认规则只在账本尚无有效商户规则时导入。已有账本在界面中编辑的标签、规则、预算归属均保存在数据库里；修改此文件不会覆盖这些设置。已有账本需要更新规则时，使用界面的规则导入功能。
+
+备份时同时保存两个卷和 `.env.docker`；数据库请使用 SQLite 在线备份工具，或先停止 API 再复制整个 `/data` 目录，避免遗漏 WAL 中的数据。不要运行 `docker compose down -v`，该命令会删除命名卷。
 
 ### 方式二：使用发布镜像
 

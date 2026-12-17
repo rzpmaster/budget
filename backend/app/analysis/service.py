@@ -161,3 +161,45 @@ def calculate(year: int, month: int, currency: str, budget: BudgetRead | None,
     result.months = [MonthlyPoint(month=value, planned=planned_by_month[value], totals=monthly[value])
                      for value in range(1, 13)]
     return result
+
+
+def attach_expense_tag_spending(result, rows, labels, refund_origins):
+    """Tag totals follow scoped facts and the original expense's tags for refunds.
+
+    A transaction may have several tags, so tag totals must not be added together.
+    """
+    from app.analysis.schemas import ExpenseTagSpending
+
+    item_ids = {item.id: {item.id} for item in result.items}
+    for item in result.items:
+        children = {child.id for child in result.items if child.parent_id == item.id}
+        if children:
+            item_ids[item.id] = children
+    for execution in [*result.items, *result.tag_items]:
+        if execution in result.tag_items:
+            members = [item for item in result.items if
+                       (not item.tags if execution.id == "__untagged__" else
+                        any(tag.id == execution.id for tag in item.tags))]
+            ids = set().union(*(item_ids[item.id] for item in members)) if members else set()
+        else:
+            ids = item_ids[execution.id]
+        annual, monthly = {}, {}
+        for fact, link in rows:
+            if not link or link.state != "project" or link.item_id not in ids or fact.status != "confirmed":
+                continue
+            source_id = refund_origins.get(fact.id, fact.id)
+            # Linked refunds always use the original transaction's classification.
+            tags = labels.get(source_id, [])
+            if not tags:
+                tags = [dict(id="__untagged__", name="", color="#899187", version=1)]
+            signed = -fact.amount if fact.kind == "refund" else fact.amount
+            for tag in tags:
+                metadata = tag if isinstance(tag, dict) else tag.model_dump()
+                for totals in [annual, monthly] if fact.accounting_on.month == result.month else [annual]:
+                    entry = totals.setdefault(metadata["id"], {**metadata, "amount": ZERO, "count": 0})
+                    entry["amount"] += signed
+                    entry["count"] += fact.kind != "refund"
+        order = lambda entry: (-entry["amount"], entry["name"], entry["id"])
+        execution.expense_tags = [ExpenseTagSpending(**entry) for entry in sorted(annual.values(), key=order)]
+        execution.monthly_expense_tags = [ExpenseTagSpending(**entry) for entry in sorted(monthly.values(), key=order)]
+    return result

@@ -140,7 +140,8 @@
     "originalAmount": "原金额：{amount}",
     "automaticBookkeeping": "自动记账",
     "ignoreTransaction": "忽略该笔",
-    "includeTransaction": "重新计入消费"
+    "includeTransaction": "重新计入消费",
+    "transactionTimeOptional": "发生时间（可选）"
   },
   "mailbox": {
     "reloadMailboxSettings": "重新读取邮箱配置",
@@ -227,7 +228,7 @@
     "queueCount": "{count} 笔已确认记录 · {year}",
     "selectedCount": "已选 {count} 笔",
     "expenseTags": "消费标签",
-    "expenseTagHelp": "餐饮、出行、住宿等消费用途标签，与预算分类标签分别管理。",
+    "expenseTagHelp": "消费标签为当前账本全局配置，所有年度共用；与预算标签分别管理。",
     "addExpenseTag": "添加消费标签",
     "resetTagColors": "重设颜色",
     "resetTagColorsResult": "已重设 {count} 个标签的颜色。",
@@ -275,11 +276,11 @@
     "merchantExamples": "例如：上海拉扎斯信息科技有限公司 → 餐饮；滴滴出行科技有限公司 → 出行。",
     "merchantExample": "例如：上海拉扎斯信息科技有限公司",
     "budgetTagRouting": "标签关联预算项",
-    "routingHelp": "一个消费标签可关联多个预算项，一个预算项也可接收多个标签。多项匹配时由你选择归属。",
+    "routingHelp": "关联配置为当前账本全局配置，按预算项目名称跨年度共用。一个标签可关联多个项目；多项匹配时由你选择归属。",
     "noRoutingTags": "尚未关联消费标签",
     "configureRouting": "设置关联标签",
-    "noBudgetProjects": "当前年度尚无预算项目",
-    "routingDoesNotMove": "这里配置的是消费标签接收关系，不改变预算金额，也不改写已有消费归属。预算定档后才生成候选项。",
+    "noBudgetProjects": "当前账本尚无可关联的预算项目",
+    "routingDoesNotMove": "修改关联将用于所有年度的同名预算项目及以后新增的同名项目，不改写已有消费归属。仅对消费核算年度、币种一致且已定档的有效项目生成候选。",
     "tagName": "标签名称",
     "tagColor": "标签颜色",
     "labelSelected": "设置消费标签",
@@ -305,11 +306,14 @@
     "otherTargets": "其他预算项",
     "selectEditablePage": "选中本页可编辑消费",
     "clearPageSelection": "取消本页选择",
-    "confirmUniquePage": "确认本页 {count} 笔唯一匹配"
+    "confirmUniquePage": "确认本页 {count} 笔唯一匹配",
+    "viewDetails": "查看消费详情",
+    "routingYears": "已有年度：{years}",
+    "routingFutureYears": "等待年度预算中出现同名项目"
   },
   "analysis": {
     "annualSpendingShare": "年度消费占预算",
-    "annualSpendingShareHelp": "全年净消费 ÷ 年度预算总额，包含预算内、预算外及未归类消费，退款已抵扣。",
+    "annualSpendingShareHelp": "预算内占比 = 预算内净消费 ÷ 年度预算；总消费占比 =（预算内 + 预算外 + 未归类净消费）÷ 年度预算，退款已抵扣。",
     "annualBudgetTotal": "年度预算总额",
     "budgetExceededBy": "超出预算",
     "budgetRemaining": "剩余预算",
@@ -386,7 +390,23 @@
     "tagBudget": "标签预算",
     "groupProjectCount": "{count} 个项目",
     "untagged": "未标记",
-    "tagViewHelp": "每个标签汇总所有关联项目；多标签项目会出现在各自标签中，标签之间不累加为总额。"
+    "tagViewHelp": "每个标签汇总所有关联项目；多标签项目会出现在各自标签中，标签之间不累加为总额。",
+    "inBudgetSpendingShare": "预算内消费占比",
+    "totalSpendingShare": "总消费占比",
+    "spendingShareAccessible": "{label}：{percentage}",
+    "noTagSpending": "暂无消费标签统计",
+    "allExpenseTags": "查看全部 {count} 项消费标签",
+    "expenseTagRankingHelp": "按消费净额从高到低排列。同一笔消费有多个标签时分别计入，标签金额不可相加。",
+    "tagTransactionCount": "{count} 笔消费",
+    "detailSort": "明细排序",
+    "sortByExpenseTag": "按消费标签",
+    "sortByDate": "按日期",
+    "expenseTagChart": "消费标签净额柱状图",
+    "tagRanking": "标签排行",
+    "expenseTagRankingTitle": "{name} · 消费标签排行",
+    "tagSpendingAccessible": "{name}，消费净额 {amount}",
+    "allTagRanking": "全部",
+    "annualSpendingShareNote": "总消费含预算外及未归类，已抵扣退款。"
   },
   "budget": {
     "noBudgetTags": "尚未添加预算标签。",
@@ -501,8 +521,8 @@
     "flatProjectsWithTags": "单层预算项目，可关联多个带颜色的标签。",
     "confirmMonthlyPlan": "确认安排",
     "monthlyPlanDraftHelp": "确认后返回项目编辑，点击“保存项目”后生效。",
-    "tagManagerHelp": "用颜色整理预算，点击标签可修改。",
-    "tagManagerReadOnly": "用标签快速了解项目分类。",
+    "tagManagerHelp": "预算标签为当前账本全局配置，名称、颜色和分组在所有年度同步，切换年度无需重新设置。",
+    "tagManagerReadOnly": "预算标签由当前账本所有年度共用。",
     "editNamedTag": "修改标签：{name}",
     "sortColumn": "按{field}{direction}",
     "sortAscending": "升序",
@@ -866,5 +886,16 @@
     "cancel": "取消",
     "switch": "切换账本",
     "editNamed": "编辑账本：{name}"
+  },
+  "consumptionDetail": {
+    "title": "消费详情",
+    "timeUnavailable": "未提供具体时间",
+    "accountingDate": "核算日期",
+    "merchant": "商户",
+    "description": "用途说明",
+    "netAmount": "剩余净额",
+    "refundedAmount": "累计退款",
+    "source": "来源",
+    "allocation": "预算归属"
   }
 }

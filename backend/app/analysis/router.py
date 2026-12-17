@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.analysis.schemas import DetailPage, DetailConsumption, Overview
-from app.analysis.service import calculate
+from app.analysis.service import calculate, attach_expense_tag_spending
 from app.budget.models import AnnualBudget, BudgetItem, BudgetTag, BudgetItemTag
 from app.budget.service import snapshot
 from app.consumption.refunds import RefundLink, annotate
@@ -45,12 +45,20 @@ def overview(year: int = Query(ge=2000, le=2200),
         AnnualBudget.year == year, AnnualBudget.currency == currency,
     ))
     rows = db.execute(scoped_query(actor.organization_id, year, currency)).all()
-    return calculate(year, month, currency, snapshot(db, budget) if budget else None, rows)
+    result = calculate(year, month, currency, snapshot(db, budget) if budget else None, rows)
+    labeled = Classifier(db, actor.organization_id).enrich([view(item, link) for item, link in rows])
+    labels = {row.consumption.id: row.tags for row in labeled}
+    refund_origins = dict(db.execute(select(RefundLink.refund_id, RefundLink.original_id).where(
+        RefundLink.organization_id == actor.organization_id,
+        RefundLink.refund_id.in_([item.id for item, _ in rows]),
+    )).all())
+    return attach_expense_tag_spending(result, rows, labels, refund_origins)
 
 
 @router.get("/consumptions", response_model=DetailPage)
 def details(year: int = Query(ge=2000, le=2200),
              group_refunds: bool = False,
+             sort_by: Literal["date", "expense_tag"] = "date",
              expense_tag_id: str | None = None,
              month: int | None = Query(default=None, ge=1, le=12),
              currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
@@ -113,8 +121,15 @@ def details(year: int = Query(ge=2000, le=2200),
                          any(tag.id == expense_tag_id for tag in row.tags))]
         query = query.where(Consumption.id.in_(matching_ids))
     count = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.execute(query.order_by(Consumption.accounting_on.desc(), Consumption.id)
-                      .offset(offset).limit(limit)).all()
+    if sort_by == "expense_tag":
+        candidates = db.execute(query.order_by(Consumption.accounting_on.desc(), Consumption.id)).all()
+        labeled = Classifier(db, actor.organization_id).enrich([view(item, link) for item, link in candidates])
+        names = {row.consumption.id: tuple(tag.name for tag in row.tags) for row in labeled}
+        candidates.sort(key=lambda row: (not names[row[0].id], names[row[0].id]))
+        rows = candidates[offset:offset + limit]
+    else:
+        rows = db.execute(query.order_by(Consumption.accounting_on.desc(), Consumption.id)
+                          .offset(offset).limit(limit)).all()
     facts = [item for item, _ in rows]
     grouped = {}
     if group_refunds:

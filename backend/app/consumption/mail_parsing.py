@@ -1,7 +1,7 @@
 """Cached mail -> versioned statement rows -> explicitly confirmed consumption."""
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from cryptography.fernet import InvalidToken
@@ -436,7 +436,8 @@ def apply_review(transaction_id, payload, actor, db, automatic=False):
         if (duplicate or "possible_duplicate" in candidate.get("issues", [])) and not payload.accept_duplicate:
             raise HTTPException(409, "possible_duplicate")
         item = Consumption(organization_id=actor.organization_id, created_by=actor.user_id,
-            occurred_on=occurred, accounting_on=accounting, amount=amount, currency=values["currency"],
+            occurred_on=occurred, occurred_time=time.fromisoformat(values["occurred_time"]) if values.get("occurred_time") else None,
+            accounting_on=accounting, amount=amount, currency=values["currency"],
             kind=values["kind"], merchant=values.get("merchant", ""), source="mail", status="confirmed")
         db.add(item)
         db.flush()

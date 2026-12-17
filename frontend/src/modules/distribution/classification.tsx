@@ -6,16 +6,17 @@ import {useWorkspace} from "@/shared/context";
 import {useAction} from "@/shared/hooks";
 import {api, write} from "@/shared/api";
 import {Empty, ErrorNotice, Modal, Pager} from "@/shared/ui";
-import type {Budget, BudgetItem, ClassificationConfig, Distribution, ExpenseTag, ExpenseTagGroupKey, MerchantTagRule} from "@/shared/types";
+import type {Budget, SharedRoutingTarget, ClassificationConfig, Distribution, ExpenseTag, ExpenseTagGroupKey, MerchantTagRule} from "@/shared/types";
 
 import {compareTagNames, expenseTagGroupColor, groupExpenseTags} from "./tag-order";
+import {TagBadge} from "@/shared/tag-badge";
 import {TagManager} from "./tag-manager";
 
 function nextTagColor(tags: ExpenseTag[], order: readonly ExpenseTagGroupKey[] = []) {
     return groupExpenseTags(tags, "zh-CN", false, order)[0]?.tags[0]?.color ?? expenseTagGroupColor(0);
 }
 
-export type ClassificationDialog = {type: "tag"; tag?: ExpenseTag} | {type: "rule"; rule?: MerchantTagRule; merchant?: string} | {type: "labels"; rows: Distribution[]} | {type: "route"; item: BudgetItem};
+export type ClassificationDialog = {type: "tag"; tag?: ExpenseTag} | {type: "rule"; rule?: MerchantTagRule; merchant?: string} | {type: "labels"; rows: Distribution[]} | {type: "route"; target: SharedRoutingTarget};
 type RuleImportResult = {tags_created: number; tags_reused: number; rules_created: number; rules_skipped: number};
 type RuleMergePlan = {
     rules: Pick<MerchantTagRule, "id" | "version">[];
@@ -26,10 +27,10 @@ type RuleMergePlan = {
 type RuleMergeResult = {before: number; after: number; groups: number; removed: number};
 
 export function ExpenseTagBadge({tag}: {tag: ExpenseTag}) {
-    return <span className="budget-tag" style={{borderColor: tag.color}}><i style={{background: tag.color}}/>{tag.name}</span>;
+    return <TagBadge tag={tag}/>;
 }
 
-export function ClassificationPanel({stage, config, budget, open, navigation}: {stage: "queue" | "rules" | "routing"; config: ClassificationConfig; budget?: Budget; open: (dialog: ClassificationDialog) => void; navigation?: ReactNode}) {
+export function ClassificationPanel({stage, config, open, navigation}: {stage: "queue" | "rules" | "routing"; config: ClassificationConfig; budget?: Budget; open: (dialog: ClassificationDialog) => void; navigation?: ReactNode}) {
     const text = useTranslations("distribution");
     const {organization, refresh} = useWorkspace();
     const admin = organization.role === "admin";
@@ -122,7 +123,7 @@ export function ClassificationPanel({stage, config, budget, open, navigation}: {
             </table></div><Pager offset={pageOffset} count={pageRules.length} total={rules.length} pageSize={rulePageSize} onChange={setRuleOffset} onPageSizeChange={setRulePageSize}/></> : <Empty title={text("noMerchantRules")}>{text("merchantExamples")}</Empty>}
         </section>}
         {mergePlan && <RuleMergeModal plan={mergePlan} tags={config.tags} close={() => setMergePlan(null)} saved={result => {setMergeResult(result); setMergePlan(null); setRuleOffset(0); refresh();}}/>}
-        {stage === "routing" && <section className="panel"><div className="section-heading"><div><h3>{text("budgetTagRouting")}</h3><p>{text("routingHelp")}</p></div></div>{budget?.items.length ? <div className="routing-project-list">{budget.items.map(item => <article key={item.id}><div><strong>{item.name}</strong><div className="budget-tag-list">{config.tags.filter(tag => config.routes[item.id]?.includes(tag.id)).map(tag => <ExpenseTagBadge key={tag.id} tag={tag}/>)}{!config.tags.some(tag => config.routes[item.id]?.includes(tag.id)) && <small className="muted">{text("noRoutingTags")}</small>}</div></div>{admin && <button disabled={!item.active || !config.tags.length} onClick={() => open({type: "route", item})}>{text("configureRouting")}</button>}</article>)}</div> : <Empty title={text("noBudgetProjects")}/>}<p className="footnote">{text("routingDoesNotMove")}</p></section>}
+        {stage === "routing" && <section className="panel"><div className="section-heading"><div><h3>{text("budgetTagRouting")}</h3><p>{text("routingHelp")}</p></div></div>{config.routing_targets?.length ? <div className="routing-project-list">{config.routing_targets.map(target => <article key={target.name}><div><strong>{target.name}</strong><small className="muted shared-route-years">{target.years.length ? text("routingYears", {years: target.years.join(" · ")}) : text("routingFutureYears")}</small><div className="budget-tag-list">{config.tags.filter(tag => target.tag_ids.includes(tag.id)).map(tag => <ExpenseTagBadge key={tag.id} tag={tag}/>)}{!config.tags.some(tag => target.tag_ids.includes(tag.id)) && <small className="muted">{text("noRoutingTags")}</small>}</div></div>{admin && <button disabled={!config.tags.length} onClick={() => open({type: "route", target})}>{text("configureRouting")}</button>}</article>)}</div> : <Empty title={text("noBudgetProjects")}/>}<p className="footnote">{text("routingDoesNotMove")}</p></section>}
     </>;
 }
 
@@ -150,12 +151,12 @@ function RuleMergeModal({plan, tags, close, saved}: {plan: RuleMergePlan; tags: 
     </Modal>;
 }
 
-export function ClassificationModal({dialog, config, budget, close, saved}: {dialog: ClassificationDialog; config: ClassificationConfig; budget?: Budget; close: () => void; saved: (removedTagId?: string) => void}) {
+export function ClassificationModal({dialog, config, close, saved}: {dialog: ClassificationDialog; config: ClassificationConfig; budget?: Budget; close: () => void; saved: (removedTagId?: string) => void}) {
     const text = useTranslations("distribution");
     const {organization} = useWorkspace();
     const action = useAction();
     const base = `/organizations/${organization.id}/distribution`;
-    const initialIds = dialog.type === "labels" ? dialog.rows[0]?.tags.filter(tag => dialog.rows.every(row => row.tags.some(value => value.id === tag.id))).map(tag => tag.id) ?? [] : dialog.type === "route" ? config.routes[dialog.item.id] ?? [] : [];
+    const initialIds = dialog.type === "labels" ? dialog.rows[0]?.tags.filter(tag => dialog.rows.every(row => row.tags.some(value => value.id === tag.id))).map(tag => tag.id) ?? [] : dialog.type === "route" ? dialog.target.tag_ids : [];
     const [ids, setIds] = useState(initialIds.filter(id => config.tags.some(tag => tag.id === id)));
     const [useRules, setUseRules] = useState(false);
     const title = text(dialog.type === "tag" ? dialog.tag ? "editExpenseTag" : "addExpenseTag" : dialog.type === "rule" ? dialog.rule ? "editMerchantRule" : "addMerchantRule" : dialog.type === "route" ? "configureRouting" : "labelSelected");
@@ -163,10 +164,10 @@ export function ClassificationModal({dialog, config, budget, close, saved}: {dia
     return <Modal title={title} onClose={close} busy={action.busy}><form onSubmit={event => {event.preventDefault(); const values = new FormData(event.currentTarget); void action.run(async () => {
         if (dialog.type === "tag") await write(dialog.tag ? `${base}/tags/${dialog.tag.id}` : `${base}/tags`, dialog.tag ? "PUT" : "POST", {name: values.get("name"), color: values.get("color"), ...(dialog.tag ? {version: dialog.tag.version} : {})});
         if (dialog.type === "rule") await write(dialog.rule ? `${base}/rules/${dialog.rule.id}` : `${base}/rules`, dialog.rule ? "PUT" : "POST", {keyword: values.get("keyword"), match: values.get("match"), tag_id: values.get("tag"), enabled: values.get("enabled") === "on", ...(dialog.rule ? {version: dialog.rule.version} : {})});
-        if (dialog.type === "route") await write(`${base}/routing/${dialog.item.id}`, "PUT", {budget_version: budget?.version, tag_ids: ids});
+        if (dialog.type === "route") await write(`${base}/routing`, "PUT", {item_name: dialog.target.name, version: dialog.target.version, tag_ids: ids});
         if (dialog.type === "labels") await write(`${base}/labels`, "PUT", {items: dialog.rows.map(row => ({consumption_id: row.consumption.id, version: row.consumption.version, tag_ids: useRules ? [] : ids, use_rules: useRules}))});
         saved();
-    });}}>{dialog.type === "tag" && <><label>{text("tagName")}<input name="name" required maxLength={120} defaultValue={dialog.tag?.name} autoFocus/></label><label>{text("tagColor")}<input name="color" className="color-input" type="color" defaultValue={dialog.tag?.color ?? nextTagColor(config.tags, config.group_order)}/></label><p className="muted">{text("deleteExpenseTagHelp")}</p></>}{dialog.type === "rule" && <><label>{text("merchantKeyword")}<textarea name="keyword" required rows={6} maxLength={4000} defaultValue={dialog.rule?.keyword ?? dialog.merchant} placeholder={text("merchantExample")} autoFocus/><small className="muted">{text("merchantKeywordHelp")}</small></label><label>{text("matchMode")}<select name="match" defaultValue={dialog.rule?.match ?? "contains"}><option value="contains">{text("merchantContains")}</option><option value="equals">{text("merchantEquals")}</option></select></label><ExpenseTagSelect tags={config.tags} initialId={dialog.rule?.tag_id ?? ""}/><label className="checkbox-label merchant-rule-enabled"><input name="enabled" type="checkbox" defaultChecked={dialog.rule?.enabled ?? true}/>{text("ruleEnabled")}</label><p className="muted">{text("merchantRuleHelp")}</p></>}{(dialog.type === "labels" || dialog.type === "route") && <><p>{dialog.type === "route" ? dialog.item.name : text("selectedCount", {count: dialog.rows.length})}</p><p className="muted">{text(dialog.type === "route" ? "routingHelp" : "manualTagHelp")}</p>{dialog.type === "labels" && <label className="checkbox-label"><input type="checkbox" checked={useRules} onChange={event => setUseRules(event.target.checked)}/>{text("restoreMerchantRules")}</label>}<fieldset className="budget-tag-options" disabled={useRules}><legend>{text("expenseTags")}</legend>{config.tags.map(tag => <label key={tag.id} className="checkbox-label"><input type="checkbox" checked={ids.includes(tag.id)} onChange={event => setIds(previous => event.target.checked ? [...previous, tag.id] : previous.filter(id => id !== tag.id))}/><ExpenseTagBadge tag={tag}/></label>)}</fieldset></>}<ErrorNotice error={action.error}/><div className="form-actions">{remove && <button type="button" className="danger-text" disabled={action.busy} onClick={() => void action.run(async () => {await write(remove.path, "POST", {version: remove.version}); saved(dialog.type === "tag" ? dialog.tag?.id : undefined);})}>{text("delete")}</button>}<button type="button" disabled={action.busy} onClick={close}>{text("cancel")}</button><button className="primary" disabled={action.busy}>{text("save")}</button></div></form></Modal>;
+    });}}>{dialog.type === "tag" && <><label>{text("tagName")}<input name="name" required maxLength={120} defaultValue={dialog.tag?.name} autoFocus/></label><label>{text("tagColor")}<input name="color" className="color-input" type="color" defaultValue={dialog.tag?.color ?? nextTagColor(config.tags, config.group_order)}/></label><p className="muted">{text("deleteExpenseTagHelp")}</p></>}{dialog.type === "rule" && <><label>{text("merchantKeyword")}<textarea name="keyword" required rows={6} maxLength={4000} defaultValue={dialog.rule?.keyword ?? dialog.merchant} placeholder={text("merchantExample")} autoFocus/><small className="muted">{text("merchantKeywordHelp")}</small></label><label>{text("matchMode")}<select name="match" defaultValue={dialog.rule?.match ?? "contains"}><option value="contains">{text("merchantContains")}</option><option value="equals">{text("merchantEquals")}</option></select></label><ExpenseTagSelect tags={config.tags} initialId={dialog.rule?.tag_id ?? ""}/><label className="checkbox-label merchant-rule-enabled"><input name="enabled" type="checkbox" defaultChecked={dialog.rule?.enabled ?? true}/>{text("ruleEnabled")}</label><p className="muted">{text("merchantRuleHelp")}</p></>}{(dialog.type === "labels" || dialog.type === "route") && <><p>{dialog.type === "route" ? dialog.target.name : text("selectedCount", {count: dialog.rows.length})}</p><p className="muted">{text(dialog.type === "route" ? "routingHelp" : "manualTagHelp")}</p>{dialog.type === "labels" && <label className="checkbox-label"><input type="checkbox" checked={useRules} onChange={event => setUseRules(event.target.checked)}/>{text("restoreMerchantRules")}</label>}<fieldset className="budget-tag-options" disabled={useRules}><legend>{text("expenseTags")}</legend>{config.tags.map(tag => <label key={tag.id} className="checkbox-label"><input type="checkbox" checked={ids.includes(tag.id)} onChange={event => setIds(previous => event.target.checked ? [...previous, tag.id] : previous.filter(id => id !== tag.id))}/><ExpenseTagBadge tag={tag}/></label>)}</fieldset></>}<ErrorNotice error={action.error}/><div className="form-actions">{remove && <button type="button" className="danger-text" disabled={action.busy} onClick={() => void action.run(async () => {await write(remove.path, "POST", {version: remove.version}); saved(dialog.type === "tag" ? dialog.tag?.id : undefined);})}>{text("delete")}</button>}<button type="button" disabled={action.busy} onClick={close}>{text("cancel")}</button><button className="primary" disabled={action.busy}>{text("save")}</button></div></form></Modal>;
 }
 
 function ExpenseTagSelect({tags, initialId}: {tags: ExpenseTag[]; initialId: string}) {

@@ -4,8 +4,8 @@ The CI workflow runs for every pull request aimed at main. It installs the backe
 
 After a pull request is merged, the push to main runs the same checks. If they pass, it publishes these images to GitHub Container Registry:
 
-- ghcr.io/rzpmaster/buget-api:latest
-- ghcr.io/rzpmaster/buget-web:latest
+- ghcr.io/rzpmaster/budget-api:latest
+- ghcr.io/rzpmaster/budget-web:latest
 - the same two images tagged with the merge commit SHA
 
 The image workflow gives the GitHub Actions token package-write permission. The repository package settings must allow the workflow to publish. For servers outside GitHub Actions, make the two packages public or log Docker in to ghcr.io with a token that has read:packages permission.

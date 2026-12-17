@@ -1,6 +1,7 @@
 name: CI and release images
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   push:
@@ -42,13 +43,24 @@ jobs:
 
   images:
     needs: [backend, frontend]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: Set image tags
+        id: tags
+        env:
+          IMAGE_BASE: ghcr.io/${{ github.repository }}
+        run: |
+          echo "api=${IMAGE_BASE}-api:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "web=${IMAGE_BASE}-web:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "api_latest=${IMAGE_BASE}-api:latest" >> "$GITHUB_OUTPUT"
+            echo "web_latest=${IMAGE_BASE}-web:latest" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -59,8 +71,8 @@ jobs:
           context: backend
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}-api:latest
-            ghcr.io/${{ github.repository }}-api:${{ github.sha }}
+            ${{ steps.tags.outputs.api }}
+            ${{ steps.tags.outputs.api_latest }}
       - uses: docker/build-push-action@v6
         with:
           context: frontend
@@ -70,5 +82,5 @@ jobs:
             APP_VERSION=${{ github.sha }}
             UPDATE_ENABLED=true
           tags: |
-            ghcr.io/${{ github.repository }}-web:latest
-            ghcr.io/${{ github.repository }}-web:${{ github.sha }}
+            ${{ steps.tags.outputs.web }}
+            ${{ steps.tags.outputs.web_latest }}
