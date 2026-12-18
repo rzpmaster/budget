@@ -1,0 +1,17 @@
+services:
+  nginx:
+    image: nginx:stable-alpine
+    container_name: edge-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./conf.d:/etc/nginx/conf.d:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    networks:
+      - edge
+
+networks:
+  edge:
+    external: true

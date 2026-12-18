@@ -16,40 +16,50 @@
 
 ```mermaid
 flowchart LR
-    Browser[浏览器] --> Web[Next.js 前端]
-    Web -->|/api/v1| API[FastAPI API]
-    API --> DB[(SQLite 数据卷)]
+    Browser[浏览器] -->|HTTPS| Nginx[Nginx]
+    Nginx -->|页面和 API| Web[Next.js web:3000]
+    Web -->|/api/v1/*| API[FastAPI api:8000]
+    API --> DB[(SQLite)]
     API --> Mail[QQ IMAP]
 ```
 
-前端只对外提供 HTTP 服务，并在 Docker 网络中把 `/api/v1` 请求转发给 API。数据库保存在 Docker 命名卷中，容器重建不会丢失业务数据。
+**Nginx 只需代理到前端。** [Next.js 转发规则](frontend/next.config.ts)将 `/api/v1/*` 转到 `http://api:8000/api/v1/*`。这个地址在构建镜像时写入，`api` 是 Compose 服务名。保留 `web` 和 `api` 的共享网络，无需向宿主机发布 8000 端口。
 
 ## Docker 部署
 
-项目提供两种部署方式：
+先按 Nginx 的运行位置选择方案。完整步骤见 **[Docker 部署与 Nginx 配置](docs/DEPLOYMENT.md)**。
 
-- 源码构建：服务器从当前工作区构建镜像，适合开发、内网部署或需要自行修改代码的场景。
-- 镜像部署：服务器直接拉取 GitHub Actions 在 main 分支发布到 GitHub Container Registry 的镜像，适合生产部署；应用内可以检查并更新容器。
+| 场景 | Budget 配置文件 | Nginx 转发目标 | 数据位置 |
+| --- | --- | --- | --- |
+| [Nginx 运行在 Docker 中](docs/DEPLOYMENT.md#edge) | [独立部署模板](docs/examples/budget/docker-compose.yaml) + `.env` | `http://budget-web:3000` | 部署目录的 `data/` 和 `config/` |
+| [宿主机 Nginx](docs/DEPLOYMENT.md#host)，拉取发布镜像 | [docker-compose.yaml](docker-compose.yaml) + `.env.docker` | `http://127.0.0.1:3000` | Docker 命名卷 |
+| [宿主机 Nginx](docs/DEPLOYMENT.md#host)，从源码构建 | [docker-compose.source.yaml](docker-compose.source.yaml) + `.env.docker` | `http://127.0.0.1:3000` | Docker 命名卷 |
 
-两种方式都使用同一份 `.env.docker` 环境文件，分别用 `budget-data` 和 `budget-config` Docker 命名卷保存数据库和消费归属默认规则。
+已有 `edge` 网络和多站点网关时，按[已有网关接入方法](docs/DEPLOYMENT.md#existing-nginx)添加域名即可。更新已有实例时沿用原来的 Compose 文件、项目名、数据挂载和密钥，避免应用连接到空库。
 
-### 方式一：源码构建
+<a id="host-compose"></a>
 
-### 1. 准备环境变量
+## 仓库根目录部署（宿主机 Nginx）
+
+以下两种启动方式共用 `.env.docker` 和命名卷，选择其中一种执行。准备好 Docker 和 `docker compose`，在仓库根目录操作。
+
+### 准备环境变量
 
 复制模板：
 
 ```sh
-cp .env.docker.example .env.docker
+cp -n .env.docker.example .env.docker
+chmod 600 .env.docker
 ```
 
 编辑 `.env.docker`：
 
-- `ALLOWED_ORIGINS`：填写实际访问地址，例如 `["https://budget.example.com"]`。
+- `ALLOWED_ORIGINS`：填写浏览器访问的 HTTPS 来源，保留 JSON 双引号，例如 `ALLOWED_ORIGINS='["https://budget.example.com"]'`，末尾不加斜线。
 - `MAILBOX_ENCRYPTION_KEY`：填写一个固定 Fernet 密钥，用于加密已保存的 QQ 邮箱授权码。
-- `APP_PORT`：前端映射到主机的端口，默认 `3000`。
+- `APP_PORT`：默认 `3000`。同机 Nginx 建议填写 `127.0.0.1:3000`，使前端仅监听主机回环地址。
+- `UPDATER_TOKEN`：仅仓库根目录的发布镜像方案必填，可用 `openssl rand -hex 32` 生成。
 
-可用下列命令生成密钥：
+首次部署时用下列命令生成 `MAILBOX_ENCRYPTION_KEY`：
 
 ```sh
 docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
@@ -57,7 +67,19 @@ docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urls
 
 请妥善保存该密钥。更换或丢失它会导致已保存的邮箱授权码无法解密，需要重新配置邮箱。
 
-### 2. 构建并启动
+### 方式一：拉取发布镜像
+
+GitHub Actions 成功发布前后端镜像后即可使用。若镜像为私有包，先执行 `docker login ghcr.io`，使用具有 `read:packages` 权限的令牌。
+
+```sh
+docker compose --env-file .env.docker pull
+docker compose --env-file .env.docker up -d
+docker compose --env-file .env.docker ps
+```
+
+更新时重复上述命令。`IMAGE_TAG=latest` 跟随 main 的最新成功构建，也可以填写已发布的完整提交 SHA 固定版本。使用 `latest` 时，组织管理员还可在「偏好设置」中检查并更新。内部更新器通过 Docker 套接字重建带标签的容器，期间服务会短暂重启。请妥善保存 `UPDATER_TOKEN`。详见[镜像发布与更新](docs/GITHUB_DELIVERY.md)。
+
+### 方式二：从源码构建
 
 ```sh
 docker compose --env-file .env.docker -f docker-compose.source.yaml up -d --build
@@ -70,17 +92,11 @@ docker compose --env-file .env.docker -f docker-compose.source.yaml ps
 docker compose --env-file .env.docker -f docker-compose.source.yaml logs -f
 ```
 
-应用默认监听 `http://服务器地址:3000`。生产环境请使用 Nginx、Caddy 或云负载均衡器为该端口配置 HTTPS 反向代理；登录 Cookie 已启用 `Secure` 属性，必须通过 HTTPS 使用。
+更新源码后重新执行上面的 `up -d --build` 命令。源码构建不启用应用内更新。
 
-### 3. 更新与备份
+### 接入 HTTPS
 
-更新镜像时再次运行：
-
-```sh
-docker compose --env-file .env.docker -f docker-compose.source.yaml up -d --build
-```
-
-业务数据位于 `budget-data` 命名卷。备份时同时保存该卷和 `.env.docker` 中的 `MAILBOX_ENCRYPTION_KEY`；恢复数据时必须使用原密钥。
+两种方式均启用 `Secure` 登录 Cookie。启动后按[宿主机 Nginx 配置](docs/DEPLOYMENT.md#host)设置 HTTPS，再通过 `https://budget.example.com/api/v1/health` 检查完整链路。正常返回 `{"status":"ok"}`。
 
 ### 持久化目录与消费归属配置
 
@@ -105,25 +121,9 @@ volumes:
 
 备份时同时保存两个卷和 `.env.docker`；数据库请使用 SQLite 在线备份工具，或先停止 API 再复制整个 `/data` 目录，避免遗漏 WAL 中的数据。不要运行 `docker compose down -v`，该命令会删除命名卷。
 
-### 方式二：使用发布镜像
-
-此方式要求仓库 main 分支已经由 GitHub Actions 成功构建镜像。首次部署仍先复制并填写 .env.docker，其中还必须填写 UPDATER_TOKEN。可用任意密码管理器生成一个长随机值。
-
-如果 GitHub Container Registry 包是私有的，先使用具有 read:packages 权限的 GitHub token 登录：
-
-    docker login ghcr.io
-
-拉取并启动最新 main 镜像：
-
-    docker compose --env-file .env.docker pull
-    docker compose --env-file .env.docker up -d
-
-默认 IMAGE_TAG=latest，始终指向 main 的最新成功构建。需要可复现部署时，将 IMAGE_TAG 改成某次 main 合并提交的完整 SHA；CI 同时发布这个不可变标签。
-
-镜像部署的“偏好设置”页面会显示前端构建版本。组织管理员点击“检查并更新”后，后端会通知内部更新器拉取 latest 并重建 web 和 API 容器。更新期间服务会短暂重启；检测到新的前端构建后，页面会自动刷新。更新器没有对外暴露端口，UPDATER_TOKEN 不能泄露。
-
 ## 文档
 
+- [Docker 部署与 Nginx 配置](docs/DEPLOYMENT.md)：共享网络、域名映射、证书、更新与故障排查
 - [开发与运行指南](docs/DEVELOPMENT_GUIDE.md)：开发进度、接口说明、本地运行和测试方式
 - [需求文档](docs/REQUIREMENTS.md)：产品范围与业务规则
 - [技术设计](docs/TECHNICAL_DESIGN.md)：模块边界和实现设计

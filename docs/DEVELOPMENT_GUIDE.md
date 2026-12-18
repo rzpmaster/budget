@@ -1,6 +1,6 @@
 # 开发与运行指南
 
-本文保留项目的开发进度、接口说明、本地运行方式和实现细节。产品概览及 Docker 部署请参阅仓库根目录的 README。完整需求见 [需求文档](REQUIREMENTS.md)，模块边界见 [技术设计](TECHNICAL_DESIGN.md)。
+本文保留项目的开发进度、接口说明、本地运行方式和实现细节。产品概览见 [README](../README.md)，服务器安装、域名映射和更新见 [Docker 部署与 Nginx 配置](DEPLOYMENT.md)。完整需求见 [需求文档](REQUIREMENTS.md)，模块边界见 [技术设计](TECHNICAL_DESIGN.md)。
 
 ## 当前开发进度
 
