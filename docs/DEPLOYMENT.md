@@ -67,7 +67,7 @@ MAILBOX_ENCRYPTION_KEY=替换为上一步的完整输出
 
 ### 3. 启动服务
 
-若 GHCR 镜像为私有，先执行 `docker login ghcr.io`，使用有 `read:packages` 权限的令牌。
+Budget 的两个 GHCR 镜像均为公开镜像，无需登录。
 
 ```sh
 cd /opt/budget
@@ -238,8 +238,22 @@ docker compose up -d
 docker compose ps
 ```
 
-如果旧部署包含 `pull_policy: never`，先用 `docker pull ghcr.io/rzpmaster/budget-api:目标标签` 和 `docker pull ghcr.io/rzpmaster/budget-web:目标标签` 拉取同一版本，或用 `docker load` 导入已准备好的镜像，再执行 `up -d`。保留旧部署的域名配置和原始密钥。共享网关模板未配置应用内更新器，需要手动更新。
+如果旧部署包含 `pull_policy: never`，先用 `docker pull ghcr.io/rzpmaster/budget-api:目标标签` 和 `docker pull ghcr.io/rzpmaster/budget-web:目标标签` 拉取同一版本，或用 `docker load` 导入已准备好的镜像，再执行 `up -d`。保留旧部署的域名配置和原始密钥。共享网关模板默认手动更新，也可按下节启用自助更新。
 
 更新后重复[访问检查](#verify)。需要回退时使用原来的镜像版本。如果数据库已迁移且旧版无法读取，先停止服务，保留当前数据，再一起恢复升级前的数据库、规则和密钥。恢复旧备份会丢失备份之后的写入。
 
 **仓库根目录方案**使用命名卷，按 [README](../README.md#持久化目录与消费归属配置) 备份 `budget-data`、`budget-config` 和 `.env.docker`。上述 `tar` 命令不包含 Docker 命名卷。运行 Compose 命令时加 `--env-file .env.docker`，源码构建还要加 `-f docker-compose.source.yaml`。
+
+<a id="self-update"></a>
+## 七、仅允许超级管理员自助更新
+
+首次启用前先手动部署支持超级管理员校验的版本。旧版 API 使用账本管理员权限，不能直接给它配置更新器。自助更新只支持公开的 GHCR 发布镜像和 `IMAGE_TAG=latest`，固定 SHA 或源码构建请手动更新。
+
+1. 登录目标账号，在浏览器打开同域的 `/api/v1/auth/me`，核对邮箱并复制 `id`。这是用户 ID，不是账本 ID。
+2. 在 Compose 的 `services.api.environment` 中填写 `SUPER_ADMIN_IDS: "用户ID"`。模板也支持通过环境文件传入 `SUPER_ADMIN_IDS`。多个 ID 用英文逗号分隔，留空则无人可更新。注册账号、创建账本或成为账本管理员均不授予部署权限。
+3. 在部署环境文件中设置 `IMAGE_TAG=latest` 和 `UPDATER_TOKEN`（用 `openssl rand -hex 32` 生成），确保已移除旧的 `pull_policy: never`。仅更新器需要挂载 Docker 套接字。不要将它的 8080 端口发布到宿主机或代理到公网。
+4. 仓库根目录镜像方案已包含更新器，执行 `docker compose --env-file .env.docker up -d`。共享网关方案将 [docker-compose.updates.yaml](examples/budget/docker-compose.updates.yaml) 复制到部署目录并命名为 `docker-compose.override.yaml`（已有覆盖文件时合并内容），在该目录执行 `docker compose config --quiet` 和 `docker compose up -d`。如有覆盖文件，备份时也一起保存。
+
+重新登录后，进入「偏好设置 → 应用更新」。先点「检查更新」，有新版本再点「立即更新」。服务会短暂重启，前后端版本均匹配后页面自动刷新。检查不会触发部署。若两份镜像还未发布完，请稍后重试。
+
+更新器只处理当前 Compose 项目范围内带启用标签的容器。若更新未确认，执行 `docker compose ps` 和 `docker compose logs --tail=100 updater api web`，检查网络、镜像版本与 Docker API 兼容性。默认 `UPDATER_DOCKER_API_VERSION=1.44`，可根据 `docker version` 调整。变更 Compose 或密钥后要在服务器上重新执行 `up -d`。

@@ -1,12 +1,13 @@
 import hashlib
 from datetime import UTC
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db, utc_now
-from app.identity.models import LoginSession, Membership, User, Organization
+from app.identity.models import LoginSession, Membership, Organization, User
 
 COOKIE_NAME = "yusuan_session"
 
@@ -46,6 +47,17 @@ def current_member(organization_id: str, user: User = Depends(current_user),
 def administrator(member: Membership = Depends(current_member)) -> Membership:
     if member.role != "admin":
         raise HTTPException(403, "需要组织管理员权限")
+    return member
+
+
+def is_super_admin(user_id: str) -> bool:
+    # Email addresses are not verified at registration. Only configured account IDs count.
+    return bool(user_id) and user_id in {entry.strip() for entry in settings.super_admin_ids.split(",")}
+
+
+def deployment_admin(member: Annotated[Membership, Depends(current_member)]) -> Membership:
+    if not is_super_admin(member.user_id):
+        raise HTTPException(403, "仅超级管理员可以更新应用")
     return member
 
 

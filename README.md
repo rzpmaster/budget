@@ -69,7 +69,7 @@ docker run --rm python:3.12-slim python -c "import base64, os; print(base64.urls
 
 ### 方式一：拉取发布镜像
 
-GitHub Actions 成功发布前后端镜像后即可使用。若镜像为私有包，先执行 `docker login ghcr.io`，使用具有 `read:packages` 权限的令牌。
+前后端镜像已在 GHCR 公开发布，可直接拉取。
 
 ```sh
 docker compose --env-file .env.docker pull
@@ -77,7 +77,7 @@ docker compose --env-file .env.docker up -d
 docker compose --env-file .env.docker ps
 ```
 
-更新时重复上述命令。`IMAGE_TAG=latest` 跟随 main 的最新成功构建，也可以填写已发布的完整提交 SHA 固定版本。使用 `latest` 时，组织管理员还可在「偏好设置」中检查并更新。内部更新器通过 Docker 套接字重建带标签的容器，期间服务会短暂重启。请妥善保存 `UPDATER_TOKEN`。详见[镜像发布与更新](docs/GITHUB_DELIVERY.md)。
+更新时重复上述命令。`IMAGE_TAG=latest` 跟随 main 的最新成功构建，也可以填写已发布的完整提交 SHA 固定版本。使用 `latest` 时，仅 [Compose 指定的超级管理员](docs/DEPLOYMENT.md#self-update) 可在「偏好设置」检查并安装更新。账本管理员没有部署权限。更新时服务会短暂重启，请妥善保存 `UPDATER_TOKEN`。
 
 ### 方式二：从源码构建
 

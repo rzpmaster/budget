@@ -1,0 +1,22 @@
+# Optional overlay for the edge deployment. Only enable on an updated API.
+services:
+  api:
+    environment:
+      UPDATER_URL: http://updater:8080/v1/update
+      UPDATER_TOKEN: ${UPDATER_TOKEN:?Set UPDATER_TOKEN in .env}
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.scope: ${COMPOSE_PROJECT_NAME}
+  web:
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.scope: ${COMPOSE_PROJECT_NAME}
+  updater:
+    image: containrrr/watchtower:1.7.1
+    command: --http-api-update --label-enable --scope ${COMPOSE_PROJECT_NAME}
+    environment:
+      WATCHTOWER_HTTP_API_TOKEN: ${UPDATER_TOKEN:?Set UPDATER_TOKEN in .env}
+      DOCKER_API_VERSION: ${UPDATER_DOCKER_API_VERSION:-1.44}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped

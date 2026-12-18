@@ -14,6 +14,7 @@ from app.distribution.router import router as distribution_router
 from app.distribution.service import reconcile_consumption
 from app.core.config import settings
 from app.identity.router import router as identity_router
+from app.identity.updates import router as updates_router
 
 
 def create_app() -> FastAPI:
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
                        allow_credentials=True, allow_methods=["GET", "POST", "PUT", "DELETE"],
                        allow_headers=["Content-Type"])
     app.include_router(identity_router)
+    app.include_router(updates_router)
     app.include_router(consumption_router)
     app.include_router(mailbox_router)
     app.include_router(automatic_router)

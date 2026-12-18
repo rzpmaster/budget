@@ -1,11 +1,10 @@
 import hashlib
 import hmac
 import secrets
-import urllib.request
 from datetime import timedelta, UTC
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +14,7 @@ from app.core.audit import record
 from app.core.config import settings
 from app.core.database import get_db, utc_now
 from app.identity.access import (
-    COOKIE_NAME, administrator, check_origin, current_user, digest,
+    COOKIE_NAME, administrator, check_origin, current_user, digest, is_super_admin,
 )
 from app.identity.models import LoginSession, Membership, Organization, User, Invitation
 
@@ -44,6 +43,10 @@ def hash_password(password: str, salt: str | None = None) -> str:
     return f"{salt}:{result.hex()}"
 
 
+def user_info(user: User) -> dict:
+    return {"id": user.id, "email": user.email, "is_super_admin": is_super_admin(user.id)}
+
+
 def issue_session(db: Session, user: User, response: Response) -> dict:
     token = secrets.token_urlsafe(32)
     db.add(LoginSession(token_hash=digest(token), user_id=user.id,
@@ -51,7 +54,7 @@ def issue_session(db: Session, user: User, response: Response) -> dict:
     db.commit()
     response.set_cookie(COOKIE_NAME, token, max_age=43200, httponly=True,
                         samesite="lax", secure=settings.secure_cookies)
-    return {"id": user.id, "email": user.email}
+    return user_info(user)
 
 
 @router.post("/auth/register", status_code=201)
@@ -82,7 +85,7 @@ def login(payload: Credentials, request: Request, response: Response,
 
 @router.get("/auth/me")
 def me(user: User = Depends(current_user)):
-    return {"id": user.id, "email": user.email}
+    return user_info(user)
 
 
 @router.post("/auth/logout", status_code=204)
@@ -161,32 +164,6 @@ def update_timezone(payload: TimezoneInput, actor: Membership = Depends(administ
     record(db, actor.organization_id, actor.user_id, organization.id, "organization.timezone", before=before, after=payload.timezone)
     db.commit()
     return {"timezone": organization.timezone}
-
-
-def trigger_container_update() -> None:
-    if not settings.updater_url or not settings.updater_token:
-        return
-    request = urllib.request.Request(
-        settings.updater_url,
-        method="POST",
-        headers={"Authorization": f"Bearer {settings.updater_token.get_secret_value()}"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10):
-            pass
-    except Exception:
-        pass
-
-
-@router.post("/organizations/{organization_id}/system/update", status_code=202)
-def update_application(background_tasks: BackgroundTasks, actor: Membership = Depends(administrator),
-                       db: Session = Depends(get_db)):
-    if not settings.updater_url or not settings.updater_token:
-        raise HTTPException(503, "应用更新未配置")
-    record(db, actor.organization_id, actor.user_id, actor.organization_id, "system.update")
-    db.commit()
-    background_tasks.add_task(trigger_container_update)
-    return {"status": "updating"}
 
 
 class AccessInput(BaseModel):

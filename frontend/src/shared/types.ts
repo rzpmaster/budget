@@ -1,4 +1,4 @@
-export interface User { id: string; email: string }
+export interface User { id: string; email: string; is_super_admin: boolean }
 export interface Organization { id: string; name: string; currency: string; timezone: string; role: "admin" | "member"; consumption_access: "read_only" | "edit" }
 export interface Member { user_id: string; email: string; role: string; consumption_access: "read_only" | "edit" }
 export interface Consumption { id: string; created_by: string; occurred_on: string; occurred_time?: string | null; accounting_on: string; amount: string; currency: string; kind: "expense" | "refund"; merchant: string; description: string; status: string; source: string; version: number; refunded_amount?: string; net_amount?: string | null; refund_status?: "none" | "partial" | "full" }

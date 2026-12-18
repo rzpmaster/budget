@@ -78,6 +78,98 @@ def test_registration_does_not_join_existing_organizations(context):
     asyncio.run(scenario())
 
 
+def test_deployment_authority_is_independent_of_ledger_role(context, monkeypatch):
+    from app.core.config import settings
+    from app.identity import updates
+
+    application, db = context
+    version = "b" * 40
+    monkeypatch.setattr(settings, "super_admin_ids", "")
+    monkeypatch.setattr(settings, "image_tag", "latest")
+    monkeypatch.setattr(settings, "updater_url", "http://updater:8080/v1/update")
+    monkeypatch.setattr(settings, "updater_token", None)
+    monkeypatch.setattr(updates, "_revision", lambda _: pytest.fail("unauthorized registry call"))
+
+    async def scenario():
+        async with client(application) as owner, client(application) as member, client(application) as guest:
+            owner_id = await register(owner)
+            org = await organization(owner)
+            member_id = await register(member, "member@example.test")
+            db.add(Membership(organization_id=org, user_id=member_id, role="member"))
+            db.commit()
+            path = f"/api/v1/organizations/{org}/system/update"
+            assert (await guest.get(path)).status_code == 401
+            assert (await owner.get("/api/v1/auth/me")).json()["is_super_admin"] is False
+            assert (await owner.post(path, json={"version": version})).status_code == 403
+            monkeypatch.setattr(settings, "super_admin_ids", f" {member_id} ")
+            assert (await member.get("/api/v1/auth/me")).json()["is_super_admin"] is True
+            for url in (path, path + "/status"):
+                assert (await owner.get(url)).status_code == 403
+            assert (await owner.post(path, json={"version": version, "user_id": member_id})).status_code == 403
+            assert (await member.get(path)).status_code == 503
+            assert (await member.post(path, json={"version": version})).status_code == 503
+            assert (await member.post(path, json={"version": version},
+                                      headers={"origin": "https://untrusted.invalid"})).status_code == 403
+            assert (await member.get(f"/api/v1/organizations/{org}/members")).status_code == 403
+            assert db.scalar(select(AuditEvent).where(AuditEvent.action == "system.update")) is None
+            assert owner_id != member_id
+
+    asyncio.run(scenario())
+
+
+def test_update_requires_a_matching_published_pair_and_handles_failure(context, monkeypatch):
+    from io import BytesIO
+    from pydantic import SecretStr
+    from app.core.config import settings
+    from app.identity import updates
+
+    application, db = context
+    current, target = "a" * 40, "b" * 40
+    monkeypatch.setattr(settings, "image_tag", current)
+    monkeypatch.setattr(settings, "app_version", current)
+    monkeypatch.setattr(settings, "updater_url", "http://updater:8080/v1/update")
+    monkeypatch.setattr(settings, "updater_token", SecretStr("test-only"))
+    monkeypatch.setattr(updates, "_failed_version", None)
+    monkeypatch.setattr(updates, "_revision", lambda _: target)
+    monkeypatch.setattr(updates, "running_web_version", lambda: current)
+    calls = []
+
+    def updater(request, timeout):
+        assert request.full_url == settings.updater_url
+        assert request.get_header("Authorization") == "Bearer test-only"
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise ConnectionRefusedError()
+        return BytesIO()
+
+    monkeypatch.setattr(updates, "urlopen", updater)
+
+    async def scenario():
+        async with client(application) as api:
+            uid = await register(api)
+            monkeypatch.setattr(settings, "super_admin_ids", uid)
+            org = await organization(api)
+            path = f"/api/v1/organizations/{org}/system/update"
+            assert (await api.get(path)).status_code == 503
+            monkeypatch.setattr(settings, "image_tag", "latest")
+            monkeypatch.setattr(updates, "_revision", lambda image: current if image == settings.api_image else target)
+            assert (await api.post(path, json={"version": target})).status_code == 409
+            monkeypatch.setattr(updates, "_revision", lambda _: current)
+            assert (await api.post(path, json={"version": current})).json()["detail"] == "already_current"
+            monkeypatch.setattr(updates, "_revision", lambda _: target)
+            assert (await api.get(path)).json() == {"version": target, "api_version": current, "web_version": current}
+            assert (await api.post(path, json={"version": current})).json()["detail"] == "release_changed"
+            assert not calls
+            assert (await api.post(path, json={"version": target})).status_code == 202
+            assert (await api.get(path + "/status")).json()["failed_version"] == target
+            assert (await api.post(path, json={"version": target})).status_code == 202
+            assert (await api.get(path + "/status")).json()["failed_version"] is None
+            assert calls == ["POST", "POST"]
+            assert db.scalar(select(AuditEvent).where(AuditEvent.action == "system.update")).actor_id == uid
+
+    asyncio.run(scenario())
+
+
 def test_minimal_consumption_without_budget_account_or_description(context):
     application, db = context
 

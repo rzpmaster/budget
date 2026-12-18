@@ -28,7 +28,7 @@ export function Modal({ title, children, onClose, busy = false }: {
     useEffect(() => { const dialog = ref.current!; const previous = document.activeElement as HTMLElement | null; const x = window.scrollX, y = window.scrollY; dialog.showModal(); window.scrollTo(x, y); dialog.querySelector<HTMLElement>('[data-autofocus="true"]')?.focus({preventScroll:true}); return () => { dialog.close(); previous?.focus({preventScroll:true}); window.scrollTo(x, y); }; }, []);
     return <dialog ref={ref} className="modal" aria-label={title} onCancel={event => { event.preventDefault(); if (!busy)
         onClose(); }} onClick={event => { if (event.target === event.currentTarget && !busy)
-        onClose(); }}><header className="modal-title"><div><span className="eyebrow">YOUR LEDGER</span><h2>{title}</h2></div><button className="icon-button" aria-label={text("close")} disabled={busy} onClick={onClose}><X size={20}/></button></header>{children}</dialog>;
+        onClose(); }}><header className="modal-title"><div><h2>{title}</h2></div><button className="icon-button" aria-label={text("close")} disabled={busy} onClick={onClose}><X size={20}/></button></header>{children}</dialog>;
 }
 export function Status({ signal }: {
     signal: Signal;

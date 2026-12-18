@@ -8,7 +8,7 @@ After a pull request is merged, the push to main runs the same checks. If they p
 - ghcr.io/rzpmaster/budget-web:latest
 - the same two images tagged with the merge commit SHA
 
-The image workflow gives the GitHub Actions token package-write permission. The repository package settings must allow the workflow to publish. For servers outside GitHub Actions, make the two packages public or log Docker in to ghcr.io with a token that has read:packages permission.
+Both GHCR packages are public. CI writes the commit SHA to the OCI index annotation `org.opencontainers.image.revision` and embeds it in each running application. Only main publishes the latest tags.
 
 ## Protect main
 
@@ -24,8 +24,8 @@ With this rule, contributors cannot push directly to main. A pull request must p
 
 ## Container update path
 
-The image compose file contains an updater service using Watchtower's HTTP API mode. It has access to the Docker socket, but it exposes no host port. Only the API container can call it over the private Compose network, using a token from the environment file.
+The root image Compose file includes Watchtower in HTTP API mode. The edge template uses an optional [overlay](examples/budget/docker-compose.updates.yaml). The updater has Docker socket access, requires a token, publishes no port and selects only enabled containers in this Compose project’s scope.
 
-An organization administrator can select Check and update under Preferences in the web app. The browser calls the authenticated API endpoint, which records the action and asks the updater to pull the latest tagged images and recreate the labelled web and API containers. The running API is expected to restart during this operation. The page polls for a new frontend build for 40 seconds and reloads automatically when it appears.
+Only IDs in `SUPER_ADMIN_IDS` can check and install releases, regardless of ledger role. With `IMAGE_TAG=latest`, the API checks both public GHCR indexes and rechecks the requested SHA before recording the request and triggering Watchtower. Watchtower follows the latest tags. The browser waits up to three minutes for both running builds to match the requested SHA before reloading. A timeout does not certify success. See [deployment instructions](DEPLOYMENT.md#self-update).
 
 Keep the updater token private. Anyone who can call this updater can cause labelled containers on the Docker host to be recreated.

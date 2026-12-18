@@ -12,10 +12,12 @@ export function Preferences({ children }: {children: React.ReactNode}) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const savedLanguage = localStorage.getItem("budget-language");
-      const savedTheme = localStorage.getItem("budget-theme");
-      if (isLocale(savedLanguage)) setLanguage(savedLanguage);
-      if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") setTheme(savedTheme);
+      try {
+        const savedLanguage = localStorage.getItem("budget-language");
+        const savedTheme = localStorage.getItem("budget-theme");
+        if (isLocale(savedLanguage)) setLanguage(savedLanguage);
+        if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") setTheme(savedTheme);
+      } catch { /* Use defaults when the browser blocks storage. */ }
       setReady(true);
     });
     return () => cancelAnimationFrame(frame);
@@ -25,8 +27,10 @@ export function Preferences({ children }: {children: React.ReactNode}) {
     document.documentElement.lang = language;
     document.title = catalogs[language].metadata.title;
     document.querySelector('meta[name="description"]')?.setAttribute("content", catalogs[language].metadata.description);
-    localStorage.setItem("budget-language", language);
-    localStorage.setItem("budget-theme", theme);
+    try {
+      localStorage.setItem("budget-language", language);
+      localStorage.setItem("budget-theme", theme);
+    } catch { /* In-memory preferences still work. */ }
     const query = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => { document.documentElement.dataset.theme = theme === "system" ? query.matches ? "dark" : "light" : theme; };
     apply(); query.addEventListener("change", apply);
